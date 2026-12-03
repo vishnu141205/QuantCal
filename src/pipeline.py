@@ -1,0 +1,111 @@
+"""Fit and apply bond valuation models with three split calibration methods."""
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from .conformal import BUCKETS, METHODS, WeightedScores, cqr_scores, liquidity_buckets, split_radius
+from .covariate_shift import MAX_RELIABLE_RATIO, MIN_ESS, DensityRatio
+from .data_loader import Market
+from .models import Models
+
+
+@dataclass
+class Calibration:
+    standard: float
+    mondrian: dict[str, tuple[float, int]]
+    weighted: WeightedScores | None
+
+
+@dataclass
+class Valuation:
+    models: Models
+    density: DensityRatio | None
+    calibration: dict[float, Calibration]
+    calibration_count: int
+
+    def predict(self, market: Market) -> pd.DataFrame:
+        matrix = self.models.transform.transform(market.features)
+        points = self.models.point.predict(matrix)
+        dirty = np.array([pricer.dirty(spread) for pricer, spread in zip(market.pricers, points)])
+        if not np.isfinite(dirty).all():
+            raise ValueError("Point prediction overflows pricing range; check target units")
+        accrued = np.array([pricer.accrued for pricer in market.pricers])
+        clean = dirty - accrued
+        bucket = liquidity_buckets(market.features.liquidity_score.to_numpy())
+        weights = (self.density.weights(market.features) if self.density
+                   else np.full(len(points), np.nan))
+        frames = []
+        for coverage, calibration in self.calibration.items():
+            raw_low, raw_high = self.models.bounds(matrix, coverage)
+            for method in METHODS:
+                overlap = np.zeros(len(points), dtype=bool)
+                if method == "standard":
+                    radii = np.full(len(points), calibration.standard)
+                    ess = np.full(len(points), self.calibration_count)
+                elif method == "mondrian":
+                    radii, ess = np.array([calibration.mondrian[name] for name in bucket]).T
+                else:
+                    weighted = calibration.weighted
+                    radii = weighted.radius(weights, coverage) if weighted else np.full(len(points), np.inf)
+                    ess = np.full(len(points), weighted.ess if weighted else 0.)
+                    overlap = (ess < MIN_ESS) | (weights > MAX_RELIABLE_RATIO) | np.isnan(weights)
+                lower, upper = raw_low - radii, raw_high + radii
+                cost = np.array([pricer.clean_interval(low, high)
+                                 for pricer, low, high in zip(market.pricers, lower, upper)])
+                widths = cost[:, 1] - cost[:, 0]
+                uninformative = ~np.isfinite(radii) | ~np.isfinite(widths)
+                status = np.select(
+                    [np.full(len(points), method == "weighted" and self.density is None),
+                     uninformative & overlap, uninformative, overlap],
+                    ["no_target_reference", "unbounded_low_overlap", "unbounded", "low_overlap"],
+                    default="ok",
+                )
+                frames.append(pd.DataFrame(dict(
+                    bond_id=market.frame.bond_id, estimated_z_spread_bps=points,
+                    estimated_clean_price=clean, estimated_dirty_price=dirty, lower_spread_bps=lower,
+                    upper_spread_bps=upper, lower_clean_price=cost[:, 0], upper_clean_price=cost[:, 1],
+                    nominal_coverage=coverage, interval_width=widths, liquidity_bucket=bucket,
+                    calibration_method=method, density_ratio=weights,
+                    effective_calibration_sample_size=ess, insufficient_overlap=overlap,
+                    uninformative_interval=uninformative, reliability_status=status,
+                )))
+        return pd.concat(frames, ignore_index=True)
+
+
+def fit(training: Market, calibration: Market, coverages: tuple[float, ...],
+        seed: int, target_reference: Market | None = None) -> Valuation:
+    if not coverages or len(set(coverages)) != len(coverages) or any(
+        not 0 < coverage < 1 for coverage in coverages
+    ):
+        raise ValueError("Coverage levels must be distinct and strictly between zero and one")
+    train_issuers = set(training.frame.issuer_id)
+    cal_issuers = set(calibration.frame.issuer_id)
+    if train_issuers & cal_issuers:
+        raise ValueError("Training and calibration issuers must be disjoint")
+    labeled_train = training.take(np.flatnonzero(np.isfinite(training.labels)))
+    labeled_cal = calibration.take(np.flatnonzero(np.isfinite(calibration.labels)))
+    if len(labeled_train.frame) < 20 or len(labeled_cal.frame) < 1:
+        raise ValueError("At least 20 training labels and one separate calibration label are required")
+    if target_reference is None:
+        target_reference = training.take(np.flatnonzero(np.isnan(training.labels)))
+    elif set(target_reference.frame.issuer_id) & (train_issuers | cal_issuers):
+        raise ValueError("External target reference issuers must be separate from source issuers")
+    models = Models.fit(labeled_train.features, labeled_train.labels, coverages, seed)
+    density = (DensityRatio.fit(labeled_train.features, target_reference.features)
+               if len(target_reference.frame) else None)
+    matrix = models.transform.transform(labeled_cal.features)
+    weights = density.weights(labeled_cal.features) if density else None
+    buckets = liquidity_buckets(labeled_cal.features.liquidity_score.to_numpy())
+    calibrators = {}
+    for coverage in coverages:
+        lower, upper = models.bounds(matrix, coverage)
+        scores = cqr_scores(lower, upper, labeled_cal.labels)
+        by_bucket = {key: scores[buckets == key] for key in BUCKETS}
+        calibrators[coverage] = Calibration(
+            split_radius(scores, coverage),
+            {key: (split_radius(group, coverage), len(group)) for key, group in by_bucket.items()},
+            WeightedScores.fit(scores, weights) if weights is not None else None,
+        )
+    return Valuation(models, density, calibrators, len(labeled_cal.frame))

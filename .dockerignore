@@ -1,0 +1,5 @@
+**
+!requirements.lock
+!src/
+!src/**
+src/**/__pycache__/

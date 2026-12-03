@@ -3,7 +3,7 @@
 from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date
-from math import exp, inf, isfinite
+from math import exp, inf, isfinite, log
 
 import numpy as np
 from scipy.optimize import brentq
@@ -99,7 +99,7 @@ class ZeroCurve:
 @dataclass(frozen=True)
 class Pricer:
     times: tuple[float, ...]
-    discounted: tuple[float, ...]
+    log_discounted: tuple[float, ...]
     accrued: float
 
     @classmethod
@@ -108,9 +108,11 @@ class Pricer:
         # Curve tenors and discounting share the same ACT/365F time axis.
         times = tuple(year_fraction(bond.settlement, day, "ACT/365F") for day in flows.dates)
         rates = np.interp(times, curve.tenors, curve.rates)
-        discounted = tuple(amount * exp(-rate * time)
-                           for amount, rate, time in zip(flows.amounts, rates, times))
-        return cls(times, discounted, flows.accrued)
+        if not all(isfinite(amount) for amount in flows.amounts):
+            raise ValueError("Cash flow exceeds floating-point range")
+        log_discounted = tuple(log(amount) - rate * time
+                               for amount, rate, time in zip(flows.amounts, rates, times))
+        return cls(times, log_discounted, flows.accrued)
 
     def dirty(self, spread_bps: float) -> float:
         if spread_bps == inf:
@@ -120,8 +122,8 @@ class Pricer:
         if not isfinite(spread_bps):
             raise ValueError("Spread must be finite or an interval limit")
         try:
-            return sum(value * exp(-spread_bps / BPS * time)
-                       for value, time in zip(self.discounted, self.times))
+            return sum(exp(value - spread_bps / BPS * time)
+                       for value, time in zip(self.log_discounted, self.times))
         except OverflowError:
             return inf
 

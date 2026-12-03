@@ -1,5 +1,5 @@
 from datetime import date
-from math import inf
+from math import exp, inf, log
 
 import pytest
 
@@ -60,3 +60,12 @@ def test_invalid_inputs():
         ZeroCurve((1., 1.), (.02, .03))
     with pytest.raises(ValueError, match="positive"):
         Pricer.from_bond(bond(date(2025, 8, 31)), CURVE).spread(0, clean=False)
+
+
+def test_discounting_stays_finite_with_extreme_but_offsetting_scales():
+    issue, maturity = date(2025, 1, 1), date(2026, 1, 1)
+    instrument = Bond(issue, issue, maturity, 0, 1, 1e-250)
+    pricer = Pricer.from_bond(instrument, CURVE)
+    value = exp(log(instrument.face) - .04 + 800)
+    assert pricer.dirty(-8_000_000.) == pytest.approx(value)
+    assert pricer.spread(value, clean=False) == pytest.approx(-8_000_000.)

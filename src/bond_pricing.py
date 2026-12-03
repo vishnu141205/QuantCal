@@ -3,7 +3,7 @@
 from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date
-from math import exp, inf, isfinite, log
+from math import exp, fsum, inf, isfinite, log
 
 import numpy as np
 from scipy.optimize import brentq
@@ -122,10 +122,17 @@ class Pricer:
         if not isfinite(spread_bps):
             raise ValueError("Spread must be finite or an interval limit")
         try:
-            return sum(exp(value - spread_bps / BPS * time)
-                       for value, time in zip(self.log_discounted, self.times))
+            return exp(self._log_dirty(spread_bps))
         except OverflowError:
             return inf
+
+    def _log_dirty(self, spread_bps: float) -> float:
+        spread = spread_bps / BPS
+        terms = tuple(value - spread * time for value, time in zip(self.log_discounted, self.times))
+        peak = max(terms)
+        if not isfinite(peak):
+            return peak
+        return peak + log(fsum(exp(term - peak) for term in terms))
 
     def clean(self, spread_bps: float) -> float:
         return self.dirty(spread_bps) - self.accrued
@@ -135,8 +142,10 @@ class Pricer:
         if not isfinite(dirty) or dirty <= 0:
             raise ValueError("Price must imply a strictly positive finite dirty price")
 
+        log_price = log(dirty)
+
         def error(spread_bps: float) -> float:
-            return self.dirty(spread_bps) - dirty
+            return self._log_dirty(spread_bps) - log_price
 
         low, high = -100.0, 100.0
         while error(low) < 0:

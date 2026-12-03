@@ -31,7 +31,8 @@ class Market:
 
 
 def read_csv(path: Path) -> pd.DataFrame:
-    return pd.read_csv(path, dtype={key: str for key in ("bond_id", "issuer_id")}, keep_default_na=False)
+    return pd.read_csv(path, dtype={key: str for key in ("bond_id", "issuer_id")},
+                       keep_default_na=False, float_precision="round_trip")
 
 
 def prepare(frame: pd.DataFrame, target: str | None = None,
@@ -71,10 +72,11 @@ def prepare(frame: pd.DataFrame, target: str | None = None,
     labels = np.full(len(parsed), np.nan)
     if target is not None:
         values = frame[target].replace(r"^\s*$", np.nan, regex=True)
-        labels = pd.to_numeric(values, errors="raise").to_numpy(dtype=float, copy=True)
-        if np.isinf(labels).any():
+        # CSV targets with blanks arrive as strings even with the round-trip parser.
+        labels = values.to_numpy(dtype=float, copy=True, na_value=np.nan)
+        if np.isinf(labels).any() or (values.notna().to_numpy() & np.isnan(labels)).any():
             raise ValueError("Target labels must be finite or blank")
-    pricers, maturities = [], []
+    pricers, maturities, settlements = [], [], []
     for index, row in enumerate(parsed.itertuples(index=False)):
         try:
             issue, settlement, maturity = (
@@ -90,6 +92,8 @@ def prepare(frame: pd.DataFrame, target: str | None = None,
             raise ValueError(f"Bond {row.bond_id}: {error}") from error
         pricers.append(pricer)
         maturities.append((maturity - settlement).days / 365)
+        settlements.append(settlement.isoformat())
+    parsed["settlement_date"] = settlements
     features = parsed.loc[:, [*CATEGORIES, *NUMERICS]].assign(remaining_years=maturities)
     features["issue_size"] = np.log(features.issue_size)
     return Market(parsed, features, pricers, labels)

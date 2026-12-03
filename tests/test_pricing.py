@@ -1,5 +1,5 @@
 from datetime import date
-from math import exp, inf, log
+from math import exp, inf, log, ulp
 
 import pytest
 
@@ -69,3 +69,28 @@ def test_discounting_stays_finite_with_extreme_but_offsetting_scales():
     value = exp(log(instrument.face) - .04 + 800)
     assert pricer.dirty(-8_000_000.) == pytest.approx(value)
     assert pricer.spread(value, clean=False) == pytest.approx(-8_000_000.)
+
+
+def test_subnormal_inversion_solves_the_unrounded_price_equation():
+    issue, maturity = date(2025, 1, 1), date(2026, 1, 1)
+    instrument = Bond(issue, issue, maturity, 0, 1, 100.)
+    pricer = Pricer.from_bond(instrument, ZeroCurve((0., 1.), (0., 0.)))
+    expected = (log(100.) - log(ulp(0.))) * 10_000
+    assert pricer.spread(ulp(0.), clean=False) == pytest.approx(expected, abs=1e-6)
+
+
+def test_log_sum_retains_cash_flows_that_underflow_individually():
+    pricer = Pricer((1., 2.), (-745.5, -745.5), 0.)
+    assert exp(-745.5) == 0.
+    assert exp(-745.5 + log(2.)) == ulp(0.)
+    assert pricer.dirty(0.) == ulp(0.)
+
+
+def test_nonflat_curve_and_off_coupon_price_against_analytical_fixture():
+    instrument = Bond(date(2024, 1, 1), date(2025, 4, 1), date(2026, 1, 1), .08, 2, 100.)
+    pricer = Pricer.from_bond(instrument, ZeroCurve((.20, .75), (.03, .05)))
+    first, final = 91 / 365, 275 / 365
+    interpolated = .03 + (.05 - .03) * (first - .20) / (.75 - .20)
+    expected_dirty = 4 * exp(-(interpolated + .0125) * first) + 104 * exp(-(.05 + .0125) * final)
+    assert pricer.dirty(125.) == pytest.approx(expected_dirty)
+    assert pricer.clean(125.) == pytest.approx(expected_dirty - 4 * 90 / 181)

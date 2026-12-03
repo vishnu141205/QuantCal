@@ -1,6 +1,6 @@
 """Fit and apply bond valuation models with three split calibration methods."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -9,6 +9,8 @@ from .conformal import BUCKETS, METHODS, WeightedScores, cqr_scores, liquidity_b
 from .covariate_shift import MAX_RELIABLE_RATIO, MIN_ESS, DensityRatio
 from .data_loader import Market
 from .models import Models
+
+ARTIFACT_VERSION = 2
 
 
 @dataclass
@@ -24,8 +26,11 @@ class Valuation:
     density: DensityRatio | None
     calibration: dict[float, Calibration]
     calibration_count: int
+    artifact_version: int = field(init=False, default_factory=lambda: ARTIFACT_VERSION)
 
     def predict(self, market: Market) -> pd.DataFrame:
+        if getattr(self, "artifact_version", None) != ARTIFACT_VERSION:
+            raise ValueError("Model artifact uses older calibration arithmetic; retrain with this version")
         matrix = self.models.transform.transform(market.features)
         points = self.models.point.predict(matrix)
         dirty = np.array([pricer.dirty(spread) for pricer, spread in zip(market.pricers, points)])
@@ -84,14 +89,25 @@ def fit(training: Market, calibration: Market, coverages: tuple[float, ...],
     cal_issuers = set(calibration.frame.issuer_id)
     if train_issuers & cal_issuers:
         raise ValueError("Training and calibration issuers must be disjoint")
+    source_bonds = set(training.frame.bond_id) | set(calibration.frame.bond_id)
+    if len(source_bonds) != len(training.frame) + len(calibration.frame):
+        raise ValueError("Training and calibration bond IDs must be disjoint")
     labeled_train = training.take(np.flatnonzero(np.isfinite(training.labels)))
     labeled_cal = calibration.take(np.flatnonzero(np.isfinite(calibration.labels)))
     if len(labeled_train.frame) < 20 or len(labeled_cal.frame) < 1:
         raise ValueError("At least 20 training labels and one separate calibration label are required")
+    snapshots = set(training.frame.settlement_date) | set(calibration.frame.settlement_date)
+    if len(snapshots) != 1:
+        raise ValueError("Training and calibration must share one settlement snapshot")
     if target_reference is None:
         target_reference = training.take(np.flatnonzero(np.isnan(training.labels)))
-    elif set(target_reference.frame.issuer_id) & (train_issuers | cal_issuers):
-        raise ValueError("External target reference issuers must be separate from source issuers")
+    else:
+        if set(target_reference.frame.issuer_id) & (train_issuers | cal_issuers):
+            raise ValueError("External target reference issuers must be separate from source issuers")
+        if source_bonds.intersection(target_reference.frame.bond_id):
+            raise ValueError("External target reference bond IDs must be separate from source bond IDs")
+        if (target_reference.frame.settlement_date > next(iter(snapshots))).any():
+            raise ValueError("External target reference cannot postdate the source settlement snapshot")
     models = Models.fit(labeled_train.features, labeled_train.labels, coverages, seed)
     density = (DensityRatio.fit(labeled_train.features, target_reference.features)
                if len(target_reference.frame) else None)

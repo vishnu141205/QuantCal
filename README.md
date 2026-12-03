@@ -52,13 +52,13 @@ flowchart LR
 
 ## Financial model
 
-For decimal spread `s`, dirty price is `sum(CF × exp(−(zero_rate + s) × years))`. Clean price subtracts accrued interest. The CSV uses decimal coupon and zero rates, spread basis points, and prices in the same currency and scale as the face value. To convert to price per 100, normalize both the face and the labels. For price targets, adaptive bracketing and Brent’s method recover the spread. Discounting combines cash flow and rates in log space before exponentiation.
+For decimal spread `s`, dirty price is `sum(CF × exp(−(zero_rate + s) × years))`. Clean price subtracts accrued interest. The CSV uses decimal coupon and zero rates, spread basis points, and prices in the same currency and scale as the face value. To convert to price per 100, normalize both the face and the labels. For price targets, adaptive bracketing and Brent’s method recover the spread using log dirty-price residuals. Discounting sums positive cash flows in log space before converting the aggregate to price.
 
 Regular fixed-rate bullet and zero-coupon bonds use unadjusted contractual dates, a maturity-anchored schedule, and end-of-month rolls when maturity is at month end. Issue must align with that schedule. Coupons are fixed at annual coupon × face / frequency. The buyer receives cash flows strictly after settlement. Accrued interest prorates the regular coupon by elapsed day count over the coupon period and resets on coupon dates. `30E/360` caps each day at 30 and leaves February 28 and 29 unchanged. Discounting always uses ACT/365F to align cash-flow times with curve tenors. The curve interpolates continuously compounded zero rates linearly and holds endpoint rates flat beyond the supplied tenors.
 
 Supported settlement satisfies issue ≤ settlement < maturity. The scope excludes irregular stubs, adjusted payment calendars, ex-coupon periods, floaters, amortization, options and default recovery. Each row supplies a curve as of settlement. The model treats the curve and cash-flow terms as fixed inputs.
 
-The spread derivative is negative for positive future flows. Therefore, `[s_low, s_high]` maps to `[P(s_high), P(s_low)]` with the same coverage event. The derivative weights discounted cash flows by their time to payment. Long-duration bonds are typically more price-sensitive for the same spread width.
+The spread derivative is negative for positive future flows. Therefore, `[s_low, s_high]` maps to `[P(s_high), P(s_low)]` with the same coverage event in exact arithmetic. Floating-point limits can collapse distinct prices at extreme scales. The derivative weights discounted cash flows by their time to payment. Long-duration bonds are typically more price-sensitive for the same spread width.
 
 ## External data and CLI
 
@@ -87,13 +87,13 @@ bond_id,issuer_id,rating,sector,issue_date,settlement_date,maturity_date,coupon_
 B001,I001,BBB,industrial,2022-12-31,2026-12-01,2032-12-31,0.07,2,100,30E/360,250000000,2,12,65,0.19,0.32,0.036,0.039,0.041,0.044,0.046,0.048,98.40
 ```
 
-Train on at least 20 labeled rows in the training partition and one in calibration, with considerably more rows for usable coverage at high confidence levels. Use `--target-reference` with independent unlabeled target issuers when target features are available as a separate CSV. Otherwise, the training partition’s unlabeled rows supply this reference. With no reference, weighted output is unbounded and flagged `no_target_reference`. Prediction does not read target columns.
+Train on at least 20 labeled rows in the training partition and one in calibration, with considerably more rows for usable coverage at high confidence levels. Use `--target-reference` with independent unlabeled target issuers and bond IDs collected on or before the source settlement date. Otherwise, the training partition’s unlabeled rows supply this reference. With no reference, weighted output is unbounded and flagged `no_target_reference`. Prediction does not read target columns. Retrain artifacts from the frozen submission to use the audited calibration arithmetic.
 
 Outputs contain one row per bond, calibration method and coverage level. The standard and Mondrian ESS fields report sample counts. The weighted method reports the effective count after reweighting, flags ESS below 20 or estimated ratios above 10, and keeps the original weights. An unbounded interval has infinite spread endpoints, clean-price lower limit equal to negative accrued interest, and infinite upper price. CSV writes infinities as `-inf` or `inf`, while JSON uses `null`. Inspect `uninformative_interval`, `insufficient_overlap` and `reliability_status`. The weight can be missing when no target reference was fitted.
 
 ## Statistical calibration
 
-QuantCal trains one boosting point model and two quantile regressors per requested level. Fixed preprocessing fits on labeled training rows. It resolves crossing with the pointwise minimum and maximum. Scores are `max(q_low − y, y − q_high, 0)`. Flooring at zero gives conservative expansions and avoids empty intervals.
+QuantCal trains one boosting point model and two quantile regressors per requested level. Fixed preprocessing fits on labeled training rows. It resolves crossing with the pointwise minimum and maximum. Scores are `max(q_low − y, y − q_high, 0)`. Flooring at zero gives conservative expansions and avoids empty intervals. Calibration uses the displayed decimal coverage level and exact comparisons against the finite sample ranks or supplied weight masses.
 
 - **Standard CQR.** Use the order statistic at `ceil((n+1) × coverage)`. If the rank is larger than the calibration sample, the radius is infinite. Marginal finite-sample coverage requires exchangeability between calibration and the future observation. [Romano, Patterson and Candès](https://proceedings.neurips.cc/paper_files/paper/2019/hash/5103c3584b063c431bd1268e9b5e76fb-Abstract.html).
 - **Weighted CQR.** A cubic logistic classifier models domain membership using observed liquidity. Its odds are corrected by the actual source-to-target training count ratio. Sorted calibration scores have masses proportional to their density ratios, with the test bond’s own mass at positive infinity. ESS is `sum(w)^2 / sum(w^2)`. The theoretical result requires the true ratio, common conditional outcomes and overlap. The estimated ratio gives approximate calibration. This implementation assumes liquidity captures the selection mechanism, so selection driven by omitted variables or outcome-dependent missingness can invalidate it. [Tibshirani, Barber, Candès and Ramdas](https://proceedings.neurips.cc/paper_files/paper/2019/hash/8fb21ee7a2207526da55a679f0332de2-Abstract.html).
@@ -101,7 +101,9 @@ QuantCal trains one boosting point model and two quantile regressors per request
 
 The controlled benchmark uses independent synthetic issuers and no transaction noise. Selection depends on observed liquidity alone, and the labeled clean prices equal the synthetic fair values. The target is the held-out set of unobserved-price bonds. For external observations, inference targets the supplied label process. No latent fair-value guarantee follows from calibration against noisy transactions.
 
-## Measured evaluation
+Issuer-disjoint splits prevent cross-partition issuer reuse. Multiple bonds in a calibration issuer can still have correlated scores, so the row-level conformal guarantees require separate justification for such data. Estimated ratios and overlap flags are diagnostics. They cannot establish support or stable conditional outcomes, and upstream market features must be available as of the prediction date.
+
+## Measured submission evaluation
 
 The default study used 6,000 bonds and seed 42. It fit on 1,541 observed labels and 1,459 unlabeled target reference rows. It calibrated on 776 observed labels and evaluated 719 held-out target bonds. Source calibration mean liquidity was 0.606 versus 0.419 for the test target.
 

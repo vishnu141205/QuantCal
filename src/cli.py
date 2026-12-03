@@ -1,6 +1,7 @@
 """Command-line generation, calibration, prediction and benchmarking."""
 
 import argparse
+from decimal import Context, Decimal, InvalidOperation
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,16 @@ from .data_generator import generate_market
 from .data_loader import prepare, read_csv, split_issuers
 from .evaluation import benchmark, write_predictions
 from .pipeline import Valuation, fit
+
+
+def parse_alpha(value: str) -> Decimal:
+    try:
+        alpha = Decimal(value)
+    except InvalidOperation as error:
+        raise argparse.ArgumentTypeError("alpha must be a number strictly between zero and one") from error
+    if not alpha.is_finite() or not 0 < alpha < 1:
+        raise argparse.ArgumentTypeError("alpha must be strictly between zero and one")
+    return alpha
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -44,7 +55,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     for command in (train, bench):
         levels = command.add_mutually_exclusive_group()
         levels.add_argument("--coverage", type=float, nargs="+")
-        levels.add_argument("--alpha", type=float, help="Miscoverage for a single level")
+        levels.add_argument("--alpha", type=parse_alpha, help="Miscoverage for a single level")
     return parser.parse_args(argv)
 
 
@@ -68,8 +79,8 @@ def run(args: argparse.Namespace) -> None:
         write_predictions(valuation.predict(market), args.output)
         print(f"Wrote predictions for {len(market.frame)} bonds to {args.output}")
         return
-    coverages = ((1 - args.alpha,) if args.alpha is not None
-                 else tuple(args.coverage or DEFAULT_COVERAGES))
+    coverages = ((float(Context(prec=40).subtract(Decimal(1), args.alpha)),)
+                 if args.alpha is not None else tuple(args.coverage or DEFAULT_COVERAGES))
     if args.command == "benchmark":
         report = benchmark(args.size, args.seed, coverages, args.output, args.regime_shift_bps)
         timing = report["timing"]["end_to_end_seconds"]

@@ -121,3 +121,63 @@ def test_low_overlap_and_empty_mondrian_group(snapshot):
     assert (mondrian.effective_calibration_sample_size == 0).all()
     weighted = predictions.loc[predictions.calibration_method == "weighted"]
     assert weighted.insufficient_overlap.all()
+
+
+def test_csv_numbers_round_trip_with_unlabeled_rows(tmp_path, snapshot):
+    market, _ = snapshot
+    market = market.iloc[:2].copy()
+    value = .12345678901234567
+    market["liquidity_score"] = value
+    market["spread"] = [value, np.nan]
+    path = tmp_path / "roundtrip.csv"
+    market.to_csv(path, index=False)
+    loaded = prepare(read_csv(path), "spread", "z_spread_bps")
+    assert loaded.features.liquidity_score.iloc[0] == value
+    assert loaded.labels[0] == value
+    assert np.isnan(loaded.labels[1])
+
+
+@pytest.mark.parametrize("defect", ["bond IDs", "postdate"])
+def test_external_target_reference_cannot_reuse_bonds_or_look_ahead(snapshot, defect):
+    market, _ = snapshot
+    parsed = prepare(market, "observed_clean_price", "clean_price")
+    training, calibration, heldout = split_issuers(parsed, 42, benchmark=True)
+    if defect == "bond IDs":
+        reference = training.frame.iloc[:1].assign(issuer_id="relabelled")
+    else:
+        reference = heldout.frame.iloc[:1].assign(settlement_date="2026-12-02")
+    with pytest.raises(ValueError, match=defect):
+        fit(training, calibration, (.9,), 42, prepare(reference))
+
+
+def test_iso_date_spellings_do_not_split_one_snapshot(snapshot):
+    market, _ = snapshot
+    market = market.copy()
+    market.loc[0, "settlement_date"] = "20261201"
+    first, second = split_issuers(prepare(market), 42, benchmark=False)
+    assert set(first.frame.settlement_date) == set(second.frame.settlement_date) == {"2026-12-01"}
+
+
+def test_legacy_calibration_artifact_requires_retraining():
+    from src.pipeline import Valuation
+
+    valuation = Valuation(None, None, {}, 0)
+    del valuation.artifact_version
+    with pytest.raises(ValueError, match="retrain"):
+        valuation.predict(None)
+
+
+def test_alpha_and_coverage_use_the_same_decimal_level(tmp_path, monkeypatch):
+    from src import cli
+
+    calls = []
+
+    def benchmark_stub(size, seed, coverages, output, stress):
+        calls.append(coverages)
+        return {"target_count": 0, "timing": {"end_to_end_seconds": 0}}
+
+    monkeypatch.setattr(cli, "benchmark", benchmark_stub)
+    assert main(["benchmark", "--alpha", ".82", "--output", str(tmp_path)]) == 0
+    assert main(["benchmark", "--coverage", ".18", "--output", str(tmp_path)]) == 0
+    assert main(["benchmark", "--alpha", ".99999999999999999", "--output", str(tmp_path)]) == 0
+    assert calls == [(.18,), (.18,), (1e-17,)]

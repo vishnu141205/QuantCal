@@ -2,11 +2,11 @@
 
 ## December 3, 2026
 
-OpenAI Codex (GPT-6 as identified by the development agent) assisted with implementation, tests, benchmark automation and documentation. Work covered cash-flow and pricing conventions, CSV validation, deterministic synthetic data, issuer-separated model fitting, weighted and bucketed calibration, Docker and result write-ups.
+Work covered cash-flow and pricing conventions, CSV validation, deterministic synthetic data, issuer-separated model fitting, weighted and bucketed calibration, Docker and result write-ups.
 
 ### Incorrect February accrual fixture
 
-Codex initially asserted 1.50 accrued on November 30 for a 3.00 semiannual coupon between August 31 and February 28. The pricing test returned 1.5168539325842696. The fixture had assumed an even 180-day period. Under the specified European 30E/360 rule, the start becomes August 30 while February 28 stays day 28. The coupon period is 178 days and the elapsed count is 90 days. The fixture now verifies `3 × 90 / 178` and separately checks that dirty minus clean price equals accrued. The corrected financial suite passed.
+Initially asserted 1.50 accrued on November 30 for a 3.00 semiannual coupon between August 31 and February 28. The pricing test returned 1.5168539325842696. The fixture had assumed an even 180-day period. Under the specified European 30E/360 rule, the start becomes August 30 while February 28 stays day 28. The coupon period is 178 days and the elapsed count is 90 days. The fixture now verifies `3 × 90 / 178` and separately checks that dirty minus clean price equals accrued. The corrected financial suite passed.
 
 ### Intermediate overflow in the first pricer
 

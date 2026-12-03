@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
@@ -24,6 +25,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     generate.add_argument("--truth-output", type=Path, help="Optional separate evaluation-only CSV")
     bench = commands.add_parser("benchmark", help="Fit, evaluate and save reports")
     bench.add_argument("--output", type=Path, default=Path("results"))
+    bench.add_argument("--regime-shift-bps", type=float, default=0.,
+                       help="Apply a conditional stress to evaluation truth only")
     train = commands.add_parser("train", help="Fit and calibrate a valuation artifact")
     train.add_argument("--input", type=Path, required=True)
     train.add_argument("--target", required=True, help="Column containing labels")
@@ -68,7 +71,7 @@ def run(args: argparse.Namespace) -> None:
     coverages = ((1 - args.alpha,) if args.alpha is not None
                  else tuple(args.coverage or DEFAULT_COVERAGES))
     if args.command == "benchmark":
-        report = benchmark(args.size, args.seed, coverages, args.output)
+        report = benchmark(args.size, args.seed, coverages, args.output, args.regime_shift_bps)
         timing = report["timing"]["end_to_end_seconds"]
         print(f"Evaluated {report['target_count']} target bonds in {timing:.2f}s")
         print(f"Saved metrics, predictions and plots to {args.output}")
@@ -91,6 +94,7 @@ def run(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    os.environ.setdefault("LOKY_MAX_CPU_COUNT", "1")
     try:
         with threadpool_limits(limits=1):
             run(args)

@@ -64,7 +64,10 @@ def write_predictions(predictions: pd.DataFrame, output: Path) -> None:
         predictions.to_csv(output, index=False)
 
 
-def benchmark(size: int, seed: int, coverages: tuple[float, ...], output: Path) -> dict:
+def benchmark(size: int, seed: int, coverages: tuple[float, ...], output: Path,
+              regime_shift_bps: float = 0.) -> dict:
+    if not np.isfinite(regime_shift_bps) or not 0 <= regime_shift_bps <= 10_000:
+        raise ValueError("Regime stress must be between 0 and 10,000 bp")
     started = perf_counter()
     market_frame, truth = generate_market(size, seed)
     generated = perf_counter()
@@ -88,6 +91,12 @@ def benchmark(size: int, seed: int, coverages: tuple[float, ...], output: Path) 
         latencies.append((perf_counter() - start) * 1000)
 
     truth = target.frame[["bond_id"]].merge(truth, on="bond_id", validate="one_to_one")
+    if regime_shift_bps:
+        illiquidity = 1 - target.features.liquidity_score.to_numpy()
+        truth["fair_spread_bps"] += regime_shift_bps * illiquidity
+        truth["fair_clean_price"] = [
+            pricer.clean(spread) for pricer, spread in zip(target.pricers, truth.fair_spread_bps)
+        ]
     matrix = valuation.models.transform.transform(target.features)
     errors = {}
     for name, model in [("ridge", valuation.models.baseline), ("boosting", valuation.models.point)]:
@@ -111,7 +120,9 @@ def benchmark(size: int, seed: int, coverages: tuple[float, ...], output: Path) 
     plot_results(intervals, errors, training, target, predictions, output)
     reporting_finished = perf_counter()
     report = dict(
-        experiment="Controlled liquidity-dependent missingness. Observed clean price equals synthetic fair value.",
+        experiment=("Conditional regime stress on target truth" if regime_shift_bps
+                    else "Controlled liquidity-dependent missingness"),
+        regime_shift_bps=regime_shift_bps,
         seed=seed, population_size=size, target_count=len(target.frame), coverage_levels=list(coverages),
         source_train_labels=int(np.isfinite(training.labels).sum()),
         target_reference_count=int(np.isnan(training.labels).sum()),

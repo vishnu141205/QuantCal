@@ -13,3 +13,9 @@
 - Prepared the report and defense notes. The challenge evaluates the GitHub checkout referenced by the annotated submission tag. Submission to the campus coordinator is handled by the candidate.
 
 - Built the pinned Docker image with the base cached in 66.00 s. The dependency installation and check step took 47.4 s. Verified the default container benchmark with network disabled in 15.69 s wall-clock and copied its CSV, JSON, and PNG reports to the local workspace. An isolated empty-cache build completed in 93.03 s and the build plus offline run took 109.24 s after builder bootstrap.
+
+## December 4, 2026
+
+- Phase 1 verified the frozen tag in an isolated checkout. All 30 tests passed, and the seed-42 prediction CSV matched the earlier submission output. Docker bootstrap, cold build and offline execution took 142.27 s in total. Preserved benchmark and verification artifacts under `results/phase1-baseline/`.
+- Phase 2 carried forward `0f0ba33` and committed pricing, leakage and coverage diagnostics in `81a9515` on `improvement/final-validation`. All 54 tests passed. The default benchmark keeps its original issuer split, and future model selection has an opt-in validation partition.
+- The three interleaved native runs per checkout showed median process times of 16.62 s for the fallback and 17.21 s for the audited implementation. The audited coverage events agreed on all 6,471 seed-42 rows in each run. The audit log records the confirmed fixes, precision differences, and remaining statistical limits.

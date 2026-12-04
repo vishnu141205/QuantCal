@@ -67,14 +67,15 @@ def write_predictions(predictions: pd.DataFrame, output: Path) -> None:
 
 
 def benchmark(size: int, seed: int, coverages: tuple[float, ...], output: Path,
-              regime_shift_bps: float = 0.) -> dict:
+              regime_shift_bps: float = 0., *, split_seed: int | None = None) -> dict:
     if not np.isfinite(regime_shift_bps) or not 0 <= regime_shift_bps <= 10_000:
         raise ValueError("Regime stress must be between 0 and 10,000 bp")
     started = perf_counter()
     market_frame, truth = generate_market(size, seed)
     generated = perf_counter()
     market = prepare(market_frame, "observed_clean_price", "clean_price")
-    training, calibration, held_out = split_issuers(market, seed + 1, benchmark=True)
+    split_seed = seed + 1 if split_seed is None else split_seed
+    training, calibration, held_out = split_issuers(market, split_seed, benchmark=True)
     target = held_out.take(np.flatnonzero(np.isnan(held_out.labels)))
     if target.frame.empty:
         raise ValueError("No unlabeled test bonds. Increase benchmark size.")
@@ -125,7 +126,8 @@ def benchmark(size: int, seed: int, coverages: tuple[float, ...], output: Path,
         experiment=("Conditional regime stress on target truth" if regime_shift_bps
                     else "Controlled liquidity-dependent missingness"),
         regime_shift_bps=regime_shift_bps,
-        seed=seed, population_size=size, target_count=len(target.frame), coverage_levels=list(coverages),
+        seed=seed, split_seed=split_seed, population_size=size, target_count=len(target.frame),
+        coverage_levels=list(coverages),
         source_train_labels=int(np.isfinite(training.labels).sum()),
         target_reference_count=int(np.isnan(training.labels).sum()),
         source_calibration_labels=valuation.calibration_count,

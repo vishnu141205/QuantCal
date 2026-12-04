@@ -130,3 +130,13 @@ python -m src.cli benchmark --regime-shift-bps 80 --output results/regime-stress
 ```
 
 The regime stress shifts only held-out fair spreads by 80 bp × (1 − liquidity) and reprices them. Models and intervals are held fixed. At 90% nominal, stress coverage fell to 61.3% (standard), 62.6% (weighted) and 67.5% (Mondrian). Use separate output paths when comparing runs. See [technical defense notes](DEFENSE.md).
+
+## Reproduce the Phase 3 study
+
+```bash
+python -m src.multiseed --output results/phase3-multiseed
+```
+
+The research command runs seeds 100–119 for the original controlled missingness scenario. It generates 6,000 bonds per seed and independently fits the preprocessing, Ridge and boosting models, density ratio, and three calibrators at the preset 80%, 90% and 95% levels. The issuer-split generator uses a separate deterministic seed namespace, so a population seed does not also supply a different population's partition stream. The default benchmark still uses its historical split and workload.
+
+The command writes the aggregate, paired, liquidity and per-seed CSVs, a JSON summary and five PNGs. It also keeps each seed's benchmark reports and predictions under `seeds/`. Means give each population equal weight. Across-seed SD describes population-to-population variation. The two-sided 95% Student t intervals describe uncertainty in the mean or in a seed-paired difference. The individual benchmark reports retain Wilson intervals for the within-seed test populations. Paired intervals are unadjusted exploratory comparisons. Width and score summaries report the number of usable seeds if an unbounded interval makes an outcome nonfinite. Bucket calibration counts describe labeled support within each bucket. Effective counts describe the calibration actually used by the method.

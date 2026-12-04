@@ -76,3 +76,9 @@ Mean weighted ESS rose from 436.58 of 766.10 calibration labels (56.96%) under o
 Ridge spread MAE/RMSE were 39.00/48.77 bp under observable selection, 44.89/55.26 bp under hidden selection and 55.64/69.08 bp under regime shift. Clean-price MAE/RMSE were 2.530/3.446, 2.896/3.806 and 3.447/4.523, respectively. The operational CLI records the chosen point model and flags estimates outside the calibrated interval. Switching estimators leaves interval endpoints intact.
 
 - All 68 tests passed. Seed-42 predictions matched Phase 4 byte for byte. Hashes verified 442 archived Phase 1–4 files. Both the existing boosting example and a newly trained Ridge version-3 artifact scored successfully. The full per-seed results, cross-scenario contrasts, latent diagnostics and figures are in `results/phase5-stress-testing/`.
+
+### Phase 6 engineering verification
+
+- Verified Problem 2 against the official assignment and audited CSV ingestion, operational CLI behavior, reliability semantics, dependency installation, archives and Git history. The verified implementation commit, evidence, Phase 7 facts and merge plan are recorded in [PHASE6_VERIFICATION.md](PHASE6_VERIFICATION.md).
+- All 77 tests passed locally and in a fresh anonymous GitHub clone. The fresh CLI workflows produced 1,800 prediction rows across clean-price, dirty-price and explicit spread labels, with Ridge and boosting successfully reloaded. Archived artifact checks covered 608 files and bounded reproduction of all three research entry points.
+- All three native seed-42 executions reproduced the historical prediction file. Process wall time had a median of 16.95 s. Docker bootstrap, empty-cache build and offline execution took 112.86 s total, and Docker coverage results agreed with Windows. Docker Desktop was stopped after verification.

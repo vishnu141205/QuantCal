@@ -4,7 +4,7 @@
 - **Candidate Name** — Vishnu S L
 - **Institution & Roll Identifier** — Vellore Institute of Technology | 23BRS1122
 - **GitHub Repository Link** — [QuantCal](https://github.com/vishnu141205/QuantCal)
-- **Target Commit Hash** — `cca2a02bb3723ea0d81db4bf232a8b9ac0baaa99` (verified implementation reference). The annotated `v1.0.1-submission` tag identifies the frozen checkout; its exact SHA is supplied separately.
+- **Target Commit Hash** — `cca2a02bb3723ea0d81db4bf232a8b9ac0baaa99` (verified implementation reference). The annotated `v1.0.2-submission` tag identifies the frozen checkout; its exact SHA is supplied separately.
 
 ## 1. Problem Definition
 

@@ -66,18 +66,12 @@ The first AI-written regime regression expected a zero mean-width difference in 
 
 The previous CSV reader delegated raw parsing directly to pandas. Regression cases showed that duplicate headers were silently renamed, ragged rows were accepted, compact ISO dates were inferred as integers, and lexical category codes such as `01` and `001` collapsed to the same code. Numeric conversion errors sometimes omitted the relevant column or declared units. The revised reader checks raw headers and record widths, preserves dates and categories as text, and reports actionable conversion errors. Six contract cases failed against the previous reader. The test suite now checks these paths alongside valid unseen monthly schedules, invalid dates, explicit blank observations, and isolation of additional truth fields.
 
-## AI assistance across Phases 1–7
+## AI Assistance — Scope and Verification
 
-ChatGPT assisted with project planning, mathematical review, experimental design and preparation of prompts for development. OpenAI Codex assisted with executable implementation, tests, benchmark execution, analysis and documentation. The development session identified the Codex model as GPT-6. The entries above record what the tools produced, how the errors were reproduced and which changes addressed them.
+ChatGPT supported architectural planning, mathematical review, experimental design and prompt development. OpenAI Codex (GPT-6) supported code implementation, debugging, test development, benchmark execution and technical documentation.
 
-| Phase | Codex-assisted work and evidence |
-|---|---|
-| 1 | Financial engine, synthetic market, conformal inference, CLI and pinned build. The fallback at `7382110` reproduces the initial 30-test baseline. The initial accrual oracle and discount-overflow defect are documented above. |
-| 2 | Independent math, pricing and leakage audit in `0f0ba33` and `81a9515`. The tests reproduced rank-boundary errors, nonfinite payment aggregation, external-reference look-ahead, and latent feature injection. The corrected suite had 54 passing cases. |
-| 3 | Seed-paired research runner and reporting in `7f59cc1`, with measured evidence in `4674ae2`. The overlapping default split stream was corrected before the completed study. |
-| 4 | Validation-locked estimator comparison and opt-in nonlinear scenario in `b83b7c3`, with results in `ce79d16`. The single-seed error-bar regression above verifies the reporting fix. |
-| 5 | Matched hidden-selection and regime stress, plus operational estimator metadata, in `2d5b593`. The undefined-width regression distinguishes an unchanged unbounded interval from a defined zero difference. See measured results in `fa14ef7`. |
-| 6 | CSV parsing and external workflow verification in `cca2a02`. The nine contract cases include the six regressions that failed on the previous reader. See the 77-test clean clone and cold Docker evidence in `f5e75c3`. |
-| 7 | Submission report, reviewer instructions and technical defense were revised from the archived evidence. Existing verified figures were copied byte for byte for repository-relative links. The verified implementation remains `cca2a02`. |
+Automated invariant tests, controlled statistical experiments, regression tests and reproducible builds assessed implementation correctness. Executed experiments supplied all reported performance and statistical measurements, including the evidence for selecting Ridge, comparing conformal methods and identifying limits under distribution shift.
 
-The pricing, calibration, leakage and CSV regressions are in [tests/](tests/). [Engineering verification](PHASE6_VERIFICATION.md) records the tested implementation and evidence boundaries. [Development log](DEVELOPMENT_LOG.md) preserves the measured findings and historical configurations.
+The audit entries above record specific AI-generated errors, their technical diagnoses, corrections and regression tests. The original baseline is `7382110`. Audit and regression changes are in `0f0ba33` and `81a9515`. Study implementations and measured results are in `7f59cc1` and `4674ae2` (calibration), `b83b7c3` and `ce79d16` (point estimation), and `2d5b593` and `fa14ef7` (stress testing). CSV corrections are in `cca2a02`, with clean-clone and Docker evidence in `f5e75c3`.
+
+See the [regression tests](tests/), [engineering verification](PHASE6_VERIFICATION.md), and [development log](DEVELOPMENT_LOG.md).

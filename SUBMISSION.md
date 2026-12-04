@@ -36,4 +36,4 @@ Ridge traded interaction capacity for lower observed point error. Wider interval
 
 ## 8. AI Assistance Audit Log
 
-ChatGPT assisted with planning, mathematical review, experimental design and prompts. OpenAI Codex (GPT-6 session identity) assisted with implementation, tests and documentation. An AI-written February accrual fixture assumed 180 days. An independent European 30E/360 calculation established 178 and corrected the oracle. Regression tests also verify log-space discounting and prevent hidden-label features from entering preprocessing. See [AI_AUDIT.md](AI_AUDIT.md).
+ChatGPT and OpenAI Codex (GPT-6) supported architectural planning, implementation, testing and technical documentation. An AI-generated February accrual fixture incorrectly assumed a 180-day coupon period. Applying European 30E/360 established 178 days, correcting the expected accrued interest. Regression tests also address numerical overflow and hidden-label leakage. See [AI_AUDIT.md](AI_AUDIT.md) for detailed verification and corrections.

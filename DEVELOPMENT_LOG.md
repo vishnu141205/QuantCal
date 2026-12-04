@@ -57,3 +57,22 @@ On Windows 11 with Python 3.12.10 and one numerical thread per library, mean poi
 Ridge is the recommended point estimator for this validation protocol. At 90% nominal coverage, its point fell outside 0.15–0.18% of the original intervals and 0.57–0.75% of the nonlinear intervals across the three methods. The study preserves the independent interval endpoints in those cases. The historical benchmark remains gradient-boosted by default. Results are synthetic, cover two generators and use one fixed configuration per estimator. The research CSVs, paired intervals, equations and figures are under `results/phase4-point-estimation/`.
 
 Verified hashes of 251 archived Phase 1–3 files after the study. A separate replay of all 20 Phase 3 seeds reproduced every prediction CSV and all aggregate, paired and liquidity metric CSVs byte for byte. Seed-level metrics also matched after excluding runtime.
+
+### Phase 5 selection and regime stress
+
+- The runner at `2d5b593` completed seeds 400–419 in 322.85 s. Each seed generated one matched 6,000-bond population. Observable and hidden selection evaluated 14,560 and 14,640 targets, respectively. The regime scenario reused all 14,560 control forecasts. Spread- and price-space decisions agreed on all 393,840 intervals. An average of 585 held-out bonds per seed were unlabeled in both selection arms.
+- Fixed the equations before evaluation. Both arms use original spread plus `55U` bp, with independent `U∼Uniform(−1,1)`. Observable selection uses `p₀=0.08+0.84L`. Hidden selection uses `p₁=expit(logit(p₀)−2U)`. The two arms share selection uniforms. The regime adds `80(1−L)` bp to the control truth alone. The mean realized increase was 45.82 bp and the observed range was 0.34–79.82 bp.
+
+| Scenario | Standard coverage at 90% | Weighted coverage at 90% (95% CI) | Mondrian coverage at 90% | Weighted low-liquidity coverage / overall width / overall score |
+|---|---:|---:|---:|---:|
+| Observable selection | 89.55% | 90.08% (89.17–90.99%) | 90.34% | 88.73% / 11.826 / 14.546 |
+| Hidden selection | 82.14% | 82.80% (81.49–84.11%) | 83.29% | 78.37% / 11.192 / 17.148 |
+| Regime shift | 73.05% | 73.90% (72.26–75.55%) | 74.52% | 63.10% / 11.826 / 22.864 |
+
+At 90% nominal, the paired weighted coverage change from observable to hidden selection was −7.28 percentage points (95% seed-paired CI −8.29 to −6.27). Restricting both arms to shared unlabeled bonds gave −6.16 points (−7.18 to −5.15), so the measured shortfall was present on the matched target subset too. The fixed-forecast regime contrast was −16.18 points (−17.20 to −15.16). Selection arms share original outcomes but generate different labeled sets and fitted models. The common-target contrast accounts for target composition without undoing those training and calibration changes.
+
+Mean weighted ESS rose from 436.58 of 766.10 calibration labels (56.96%) under observable selection to 520.96 of 765.80 (68.03%) under hidden selection. Across all 20 seeds, neither hidden selection nor regime shift triggered a weighted overlap or uninformative flag at any of the three levels. At 90% nominal, 15 hidden-selection seeds and all 20 regime seeds nonetheless missed by at least five points. Mean latent risk in hidden selection was −0.250 in calibration and +0.262 in the held-out target, versus −0.006 and +0.005 in the observable arm. The change in latent composition explains how conditional outcomes can differ while observed-feature diagnostics appear satisfactory. These rates describe the preset synthetic stresses and are not detection guarantees.
+
+Ridge spread MAE/RMSE were 39.00/48.77 bp under observable selection, 44.89/55.26 bp under hidden selection and 55.64/69.08 bp under regime shift. Clean-price MAE/RMSE were 2.530/3.446, 2.896/3.806 and 3.447/4.523, respectively. The operational CLI records the chosen point model and flags estimates outside the calibrated interval. Switching estimators leaves interval endpoints intact.
+
+- All 68 tests passed. Seed-42 predictions matched Phase 4 byte for byte. Hashes verified 442 archived Phase 1–4 files. Both the existing boosting example and a newly trained Ridge version-3 artifact scored successfully. The full per-seed results, cross-scenario contrasts, latent diagnostics and figures are in `results/phase5-stress-testing/`.

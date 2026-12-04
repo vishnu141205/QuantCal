@@ -14,7 +14,7 @@ from threadpoolctl import threadpool_info
 
 from .conformal import BUCKETS, METHODS
 from .data_generator import generate_market
-from .data_loader import prepare, split_issuers
+from .data_loader import Market, prepare, split_issuers
 from .pipeline import fit
 
 
@@ -39,7 +39,9 @@ def interval_metrics(frame: pd.DataFrame) -> dict:
     confidence = binomtest(int(hit.sum()), n).proportion_ci(method="wilson")
     return dict(
         count=n, nominal_coverage=level, clean_price_coverage=float(hit.mean()),
-        spread_coverage=float(spread_hit.mean()), coverage_wilson_95=[confidence.low, confidence.high],
+        spread_coverage=float(spread_hit.mean()),
+        coverage_event_disagreements=int(np.count_nonzero(hit != spread_hit)),
+        coverage_wilson_95=[confidence.low, confidence.high],
         mean_width=float(np.mean(widths)) if finite.all() else None,
         median_width=float(np.median(widths)) if np.isfinite(np.median(widths)) else None,
         mean_finite_width=float(np.mean(widths[finite])) if finite.any() else None,
@@ -64,15 +66,26 @@ def write_predictions(predictions: pd.DataFrame, output: Path) -> None:
         predictions.to_csv(output, index=False)
 
 
+def shift_target_truth(target: Market, truth: pd.DataFrame, shift_bps: float) -> pd.DataFrame:
+    """Change target outcomes at fixed covariates and price each updated spread."""
+    aligned = target.frame[["bond_id"]].merge(truth, on="bond_id", validate="one_to_one")
+    if shift_bps:
+        aligned["fair_spread_bps"] += shift_bps * (1 - target.features.liquidity_score.to_numpy())
+        aligned["fair_clean_price"] = [pricer.clean(spread)
+                                       for pricer, spread in zip(target.pricers, aligned.fair_spread_bps, strict=True)]
+    return aligned
+
+
 def benchmark(size: int, seed: int, coverages: tuple[float, ...], output: Path,
-              regime_shift_bps: float = 0.) -> dict:
+              regime_shift_bps: float = 0., *, split_seed: int | None = None) -> dict:
     if not np.isfinite(regime_shift_bps) or not 0 <= regime_shift_bps <= 10_000:
         raise ValueError("Regime stress must be between 0 and 10,000 bp")
     started = perf_counter()
     market_frame, truth = generate_market(size, seed)
     generated = perf_counter()
     market = prepare(market_frame, "observed_clean_price", "clean_price")
-    training, calibration, held_out = split_issuers(market, seed + 1, benchmark=True)
+    split_seed = seed + 1 if split_seed is None else split_seed
+    training, calibration, held_out = split_issuers(market, split_seed, benchmark=True)
     target = held_out.take(np.flatnonzero(np.isnan(held_out.labels)))
     if target.frame.empty:
         raise ValueError("No unlabeled test bonds. Increase benchmark size.")
@@ -90,13 +103,7 @@ def benchmark(size: int, seed: int, coverages: tuple[float, ...], output: Path,
         valuation.predict(example)
         latencies.append((perf_counter() - start) * 1000)
 
-    truth = target.frame[["bond_id"]].merge(truth, on="bond_id", validate="one_to_one")
-    if regime_shift_bps:
-        illiquidity = 1 - target.features.liquidity_score.to_numpy()
-        truth["fair_spread_bps"] += regime_shift_bps * illiquidity
-        truth["fair_clean_price"] = [
-            pricer.clean(spread) for pricer, spread in zip(target.pricers, truth.fair_spread_bps)
-        ]
+    truth = shift_target_truth(target, truth, regime_shift_bps)
     matrix = valuation.models.transform.transform(target.features)
     errors = {}
     for name, model in [("ridge", valuation.models.baseline), ("boosting", valuation.models.point)]:
@@ -123,7 +130,8 @@ def benchmark(size: int, seed: int, coverages: tuple[float, ...], output: Path,
         experiment=("Conditional regime stress on target truth" if regime_shift_bps
                     else "Controlled liquidity-dependent missingness"),
         regime_shift_bps=regime_shift_bps,
-        seed=seed, population_size=size, target_count=len(target.frame), coverage_levels=list(coverages),
+        seed=seed, split_seed=split_seed, population_size=size, target_count=len(target.frame),
+        coverage_levels=list(coverages),
         source_train_labels=int(np.isfinite(training.labels).sum()),
         target_reference_count=int(np.isnan(training.labels).sum()),
         source_calibration_labels=valuation.calibration_count,

@@ -1,6 +1,9 @@
 """Conservative split CQR, weighted CQR, and liquidity-stratified CQR."""
 
+from bisect import bisect_left
 from dataclasses import dataclass
+from fractions import Fraction
+from itertools import accumulate
 from math import ceil
 
 import numpy as np
@@ -20,15 +23,15 @@ def cqr_scores(lower: np.ndarray, upper: np.ndarray, labels: np.ndarray) -> np.n
 def split_radius(scores: np.ndarray, coverage: float) -> float:
     if not 0 < coverage < 1 or not np.isfinite(scores).all():
         raise ValueError("Coverage must lie in (0, 1) and scores must be finite")
-    rank = ceil((len(scores) + 1) * coverage)
+    rank = ceil((len(scores) + 1) * Fraction(str(coverage)))
     return float(np.partition(scores, rank - 1)[rank - 1]) if rank <= len(scores) else np.inf
 
 
 @dataclass
 class WeightedScores:
     scores: np.ndarray
-    cumulative: np.ndarray
-    scale: float
+    cumulative: tuple[int, ...]
+    denominator: int
     ess: float
 
     @classmethod
@@ -38,21 +41,29 @@ class WeightedScores:
             raise ValueError("Invalid calibration scores or weights")
         keep = weights > 0
         if not keep.any():
-            return cls(np.array([]), np.array([]), 1., 0.)
+            return cls(np.array([]), (), 1, 0.)
         scores, weights = scores[keep], weights[keep]
-        scale = float(weights.max())
-        normalized = weights / scale
         order = np.argsort(scores, kind="stable")
-        cumulative = np.cumsum(normalized[order])
-        ess = cumulative[-1] ** 2 / np.sum(normalized ** 2)
-        return cls(scores[order], cumulative, scale, float(ess))
+        # Float weights are exact dyadic rationals. A common power-of-two
+        # denominator turns their sorted cumulative masses into exact integers.
+        ratios = [float(weight).as_integer_ratio() for weight in weights[order]]
+        denominator = max(divisor for _, divisor in ratios)
+        mass = [numerator * (denominator // divisor) for numerator, divisor in ratios]
+        cumulative = tuple(accumulate(mass))
+        ess = cumulative[-1] ** 2 / sum(value ** 2 for value in mass)
+        return cls(scores[order], cumulative, denominator, ess)
 
     def radius(self, weights: np.ndarray, coverage: float) -> np.ndarray:
         if not 0 < coverage < 1 or np.isnan(weights).any() or (weights < 0).any():
             raise ValueError("Invalid coverage or target weights")
         if len(self.scores) == 0:
             return np.full(len(weights), np.inf)
-        with np.errstate(over="ignore"):
-            threshold = coverage * (self.cumulative[-1] + weights / self.scale)
-        indices = np.searchsorted(self.cumulative, threshold, side="left")
-        return np.r_[self.scores, np.inf][indices]
+        level = Fraction(str(coverage))
+        total = self.cumulative[-1]
+        outcomes = np.r_[self.scores, np.inf]
+        result = np.full(len(weights), np.inf)
+        for row in np.flatnonzero(np.isfinite(weights)):
+            test_mass = Fraction(float(weights[row])) * self.denominator
+            cutoff = ceil(level * (total + test_mass))
+            result[row] = outcomes[bisect_left(self.cumulative, cutoff)]
+        return result

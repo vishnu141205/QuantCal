@@ -7,18 +7,26 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import Ridge
-from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from .data_loader import CATEGORIES
+from .data_loader import CATEGORIES, MODEL_NUMERICS
 
 
-def encoder(features: pd.DataFrame, *, scale: bool) -> ColumnTransformer:
-    numeric = [name for name in features.columns if name not in CATEGORIES]
+def encoder(*, scale: bool) -> ColumnTransformer:
     return ColumnTransformer([
         ("category", OneHotEncoder(handle_unknown="ignore", sparse_output=False), list(CATEGORIES)),
-        ("numeric", StandardScaler() if scale else "passthrough", numeric),
+        ("numeric", StandardScaler() if scale else "passthrough", list(MODEL_NUMERICS)),
     ])
+
+
+def boosting_settings(sample_count: int, seed: int) -> dict:
+    return dict(max_iter=120, learning_rate=.07, max_leaf_nodes=15,
+                min_samples_leaf=max(3, min(18, sample_count // 20)),
+                early_stopping=False, random_state=seed)
+
+
+def point_estimators(sample_count: int, seed: int) -> tuple[Ridge, HistGradientBoostingRegressor]:
+    return Ridge(alpha=10), HistGradientBoostingRegressor(**boosting_settings(sample_count, seed))
 
 
 @dataclass
@@ -31,13 +39,12 @@ class Models:
     @classmethod
     def fit(cls, features: pd.DataFrame, labels: np.ndarray,
             coverages: tuple[float, ...], seed: int) -> "Models":
-        transform = encoder(features, scale=True)
+        transform = encoder(scale=True)
         matrix = transform.fit_transform(features)
-        settings = dict(max_iter=120, learning_rate=.07, max_leaf_nodes=15,
-                        min_samples_leaf=max(3, min(18, len(labels) // 20)),
-                        early_stopping=False, random_state=seed)
-        baseline = Ridge(alpha=10).fit(matrix, labels)
-        point = HistGradientBoostingRegressor(**settings).fit(matrix, labels)
+        settings = boosting_settings(len(labels), seed)
+        baseline, point = point_estimators(len(labels), seed)
+        baseline.fit(matrix, labels)
+        point.fit(matrix, labels)
         probabilities = {p for level in coverages for p in tails(level)}
         quantiles = {p: HistGradientBoostingRegressor(loss="quantile", quantile=p, **settings)
                      .fit(matrix, labels) for p in sorted(probabilities)}

@@ -1,5 +1,6 @@
 from datetime import date
-from math import exp, inf, log, ulp
+from math import exp, inf, log, nextafter, ulp
+from sys import float_info
 
 import pytest
 
@@ -94,3 +95,33 @@ def test_nonflat_curve_and_off_coupon_price_against_analytical_fixture():
     expected_dirty = 4 * exp(-(interpolated + .0125) * first) + 104 * exp(-(.05 + .0125) * final)
     assert pricer.dirty(125.) == pytest.approx(expected_dirty)
     assert pricer.clean(125.) == pytest.approx(expected_dirty - 4 * 90 / 181)
+
+
+def test_large_maturity_payment_can_be_discounted_to_a_finite_price():
+    issue, maturity = date(2025, 1, 1), date(2026, 1, 1)
+    instrument = Bond(issue, issue, maturity, 1., 1, float_info.max)
+    pricer = Pricer.from_bond(instrument, ZeroCurve((0., 1.), (1., 1.)))
+    expected_price = float_info.max * (2 * exp(-1.))
+    assert pricer.dirty(0.) == pytest.approx(expected_price, rel=1e-12)
+    assert pricer.spread(expected_price, clean=False) == pytest.approx(0., abs=1e-8)
+
+
+@pytest.mark.parametrize("lower,upper", [(-1e6, -9e5), (9e5, 1e6), (-inf, inf)])
+def test_extreme_representable_and_unbounded_price_coverage(lower, upper):
+    issue, maturity = date(2025, 1, 1), date(2026, 1, 1)
+    instrument = Bond(issue, issue, maturity, 0., 1, 100.)
+    pricer = Pricer.from_bond(instrument, CURVE)
+    price_low, price_high = pricer.clean_interval(lower, upper)
+    assert price_low < price_high
+    spread_samples = (lower - 1, lower, 0., upper, upper + 1)
+    for spread in spread_samples:
+        assert (lower <= spread <= upper) == (price_low <= pricer.clean(spread) <= price_high)
+
+
+def test_one_ulp_outside_a_spread_boundary_can_round_to_the_boundary_price():
+    issue, maturity = date(2025, 1, 1), date(2026, 1, 1)
+    pricer = Pricer.from_bond(Bond(issue, issue, maturity, 0., 1, 100.), CURVE)
+    lower_price, _ = pricer.clean_interval(0., 100.)
+    assert nextafter(100., inf) > 100.
+    assert pricer.clean(nextafter(100., inf)) == lower_price
+    assert pricer.clean(101.) < lower_price

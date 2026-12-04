@@ -10,7 +10,7 @@ from .covariate_shift import MAX_RELIABLE_RATIO, MIN_ESS, DensityRatio
 from .data_loader import Market
 from .models import Models
 
-ARTIFACT_VERSION = 2
+ARTIFACT_VERSION = 3
 
 
 @dataclass
@@ -30,7 +30,7 @@ class Valuation:
 
     def predict(self, market: Market) -> pd.DataFrame:
         if getattr(self, "artifact_version", None) != ARTIFACT_VERSION:
-            raise ValueError("Model artifact uses older calibration arithmetic; retrain with this version")
+            raise ValueError("Model artifact predates the current pricing and feature rules; retrain with this version")
         matrix = self.models.transform.transform(market.features)
         points = self.models.point.predict(matrix)
         dirty = np.array([pricer.dirty(spread) for pricer, spread in zip(market.pricers, points)])
@@ -59,12 +59,20 @@ class Valuation:
                 lower, upper = raw_low - radii, raw_high + radii
                 cost = np.array([pricer.clean_interval(low, high)
                                  for pricer, low, high in zip(market.pricers, lower, upper)])
-                widths = cost[:, 1] - cost[:, 0]
-                uninformative = ~np.isfinite(radii) | ~np.isfinite(widths)
+                unbounded = ~np.isfinite(lower) | ~np.isfinite(upper)
+                with np.errstate(over="ignore", invalid="ignore"):
+                    widths = cost[:, 1] - cost[:, 0]
+                price_overflow = ~unbounded & ~np.isfinite(widths)
+                widths[price_overflow] = np.inf
+                resolution_limited = ~unbounded & ~price_overflow & (
+                    (cost[:, 0] == -accrued) | ((lower < upper) & (cost[:, 0] == cost[:, 1]))
+                )
+                uninformative = unbounded | price_overflow | resolution_limited
                 status = np.select(
                     [np.full(len(points), method == "weighted" and self.density is None),
-                     uninformative & overlap, uninformative, overlap],
-                    ["no_target_reference", "unbounded_low_overlap", "unbounded", "low_overlap"],
+                     unbounded & overlap, unbounded, price_overflow, resolution_limited, overlap],
+                    ["no_target_reference", "unbounded_low_overlap", "unbounded",
+                     "price_overflow", "price_resolution_limited", "low_overlap"],
                     default="ok",
                 )
                 frames.append(pd.DataFrame(dict(

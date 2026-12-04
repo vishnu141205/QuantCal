@@ -58,7 +58,7 @@ Regular fixed-rate bullet and zero-coupon bonds use unadjusted contractual dates
 
 Supported settlement satisfies issue ≤ settlement < maturity. The scope excludes irregular stubs, adjusted payment calendars, ex-coupon periods, floaters, amortization, options and default recovery. Each row supplies a curve as of settlement. The model treats the curve and cash-flow terms as fixed inputs.
 
-The spread derivative is negative for positive future flows. Therefore, `[s_low, s_high]` maps to `[P(s_high), P(s_low)]` with the same coverage event in exact arithmetic. Floating-point limits can collapse distinct prices at extreme scales. The derivative weights discounted cash flows by their time to payment. Long-duration bonds are typically more price-sensitive for the same spread width.
+The spread derivative is negative for positive future flows. Therefore, `[s_low, s_high]` maps to the inclusive bounds `[P(s_high), P(s_low)]` with the same coverage event in exact arithmetic. Distinct spreads, including a spread one binary64 step outside a boundary, can round to the same price. The benchmark records individual coverage-event disagreements using the reported endpoints with no tolerance or adjustment. The derivative weights discounted cash flows by their time to payment. Long-duration bonds are typically more price-sensitive for the same spread width.
 
 ## External data and CLI
 
@@ -91,9 +91,13 @@ Train on at least 20 labeled rows in the training partition and one in calibrati
 
 Outputs contain one row per bond, calibration method and coverage level. The standard and Mondrian ESS fields report sample counts. The weighted method reports the effective count after reweighting, flags ESS below 20 or estimated ratios above 10, and keeps the original weights. An unbounded interval has infinite spread endpoints, clean-price lower limit equal to negative accrued interest, and infinite upper price. CSV writes infinities as `-inf` or `inf`, while JSON uses `null`. Inspect `uninformative_interval`, `insufficient_overlap` and `reliability_status`. The weight can be missing when no target reference was fitted.
 
+Finite spread intervals can still exceed the representable price range. The status `price_overflow` marks saturated prices or widths. The status `price_resolution_limited` marks a collapsed price range or a finite spread endpoint that rounds to the clean-price floor. These statuses are distinct from a conformal interval with infinite spread endpoints.
+
 ## Statistical calibration
 
 QuantCal trains one boosting point model and two quantile regressors per requested level. Fixed preprocessing fits on labeled training rows. It resolves crossing with the pointwise minimum and maximum. Scores are `max(q_low − y, y − q_high, 0)`. Flooring at zero gives conservative expansions and avoids empty intervals. Calibration uses the displayed decimal coverage level and exact comparisons against the finite sample ranks or supplied weight masses.
+
+The benchmark uses fixed model settings with early stopping disabled. For future model selection, `split_issuers(..., benchmark=True, validation=True)` reserves validation issuers from the original training allocation and returns train, validation, calibration and final test partitions. Choose model settings using training and validation only, before opening calibration or final test outcomes.
 
 - **Standard CQR.** Use the order statistic at `ceil((n+1) × coverage)`. If the rank is larger than the calibration sample, the radius is infinite. Marginal finite-sample coverage requires exchangeability between calibration and the future observation. [Romano, Patterson and Candès](https://proceedings.neurips.cc/paper_files/paper/2019/hash/5103c3584b063c431bd1268e9b5e76fb-Abstract.html).
 - **Weighted CQR.** A cubic logistic classifier models domain membership using observed liquidity. Its odds are corrected by the actual source-to-target training count ratio. Sorted calibration scores have masses proportional to their density ratios, with the test bond’s own mass at positive infinity. ESS is `sum(w)^2 / sum(w^2)`. The theoretical result requires the true ratio, common conditional outcomes and overlap. The estimated ratio gives approximate calibration. This implementation assumes liquidity captures the selection mechanism, so selection driven by omitted variables or outcome-dependent missingness can invalidate it. [Tibshirani, Barber, Candès and Ramdas](https://proceedings.neurips.cc/paper_files/paper/2019/hash/8fb21ee7a2207526da55a679f0332de2-Abstract.html).

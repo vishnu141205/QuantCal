@@ -10,14 +10,13 @@ from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from .data_loader import CATEGORIES
+from .data_loader import CATEGORIES, MODEL_NUMERICS
 
 
-def encoder(features: pd.DataFrame, *, scale: bool) -> ColumnTransformer:
-    numeric = [name for name in features.columns if name not in CATEGORIES]
+def encoder(*, scale: bool) -> ColumnTransformer:
     return ColumnTransformer([
         ("category", OneHotEncoder(handle_unknown="ignore", sparse_output=False), list(CATEGORIES)),
-        ("numeric", StandardScaler() if scale else "passthrough", numeric),
+        ("numeric", StandardScaler() if scale else "passthrough", list(MODEL_NUMERICS)),
     ])
 
 
@@ -31,7 +30,7 @@ class Models:
     @classmethod
     def fit(cls, features: pd.DataFrame, labels: np.ndarray,
             coverages: tuple[float, ...], seed: int) -> "Models":
-        transform = encoder(features, scale=True)
+        transform = encoder(scale=True)
         matrix = transform.fit_transform(features)
         settings = dict(max_iter=120, learning_rate=.07, max_leaf_nodes=15,
                         min_samples_leaf=max(3, min(18, len(labels) // 20)),

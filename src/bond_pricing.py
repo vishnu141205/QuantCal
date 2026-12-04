@@ -4,6 +4,7 @@ from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date
 from math import exp, fsum, inf, isfinite, log
+from sys import float_info
 
 import numpy as np
 from scipy.optimize import brentq
@@ -77,6 +78,9 @@ def cash_flows(bond: Bond) -> CashFlows:
     accrued = coupon * accrual / period
     if coupon == 0:
         return CashFlows((bond.maturity,), (bond.face,), accrued)
+    if coupon > float_info.max - bond.face:
+        # Principal and coupon can each be finite when their undiscounted sum is not.
+        return CashFlows((*future, bond.maturity), (coupon,) * len(future) + (bond.face,), accrued)
     return CashFlows(future, (coupon,) * (len(future) - 1) + (coupon + bond.face,), accrued)
 
 

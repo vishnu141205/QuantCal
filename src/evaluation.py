@@ -39,7 +39,9 @@ def interval_metrics(frame: pd.DataFrame) -> dict:
     confidence = binomtest(int(hit.sum()), n).proportion_ci(method="wilson")
     return dict(
         count=n, nominal_coverage=level, clean_price_coverage=float(hit.mean()),
-        spread_coverage=float(spread_hit.mean()), coverage_wilson_95=[confidence.low, confidence.high],
+        spread_coverage=float(spread_hit.mean()),
+        coverage_event_disagreements=int(np.count_nonzero(hit != spread_hit)),
+        coverage_wilson_95=[confidence.low, confidence.high],
         mean_width=float(np.mean(widths)) if finite.all() else None,
         median_width=float(np.median(widths)) if np.isfinite(np.median(widths)) else None,
         mean_finite_width=float(np.mean(widths[finite])) if finite.any() else None,

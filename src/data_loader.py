@@ -13,6 +13,7 @@ from .config import CURVE_COLUMNS, CURVE_TENORS, TYPES
 CATEGORIES = ("rating", "sector")
 NUMERICS = ("coupon_rate", "coupon_frequency", "liquidity_score", "issue_size",
             "trades_30d", "days_since_trade", "bid_ask_bps", "market_volatility", *CURVE_COLUMNS)
+MODEL_NUMERICS = (*NUMERICS, "remaining_years")
 REQUIRED = ("bond_id", "issuer_id", "issue_date", "settlement_date", "maturity_date",
             "day_count", "face_value", *CATEGORIES, *NUMERICS)
 
@@ -99,12 +100,18 @@ def prepare(frame: pd.DataFrame, target: str | None = None,
     return Market(parsed, features, pricers, labels)
 
 
-def split_issuers(market: Market, seed: int, *, benchmark: bool) -> tuple[Market, ...]:
+def split_issuers(market: Market, seed: int, *, benchmark: bool,
+                  validation: bool = False) -> tuple[Market, ...]:
+    """Reserve validation issuers from the benchmark training allocation on request."""
+    if validation and not benchmark:
+        raise ValueError("Model-selection validation requires the benchmark partition")
     if market.frame.settlement_date.nunique() != 1:
         raise ValueError("Training expects one settlement snapshot; supply an earlier snapshot to fit")
     issuers = np.random.default_rng(seed).permutation(sorted(market.frame.issuer_id.unique()))
     if len(issuers) < (4 if benchmark else 2):
         raise ValueError("Too few unique issuers for disjoint splits")
     cuts = [len(issuers) // 2, 3 * len(issuers) // 4] if benchmark else [3 * len(issuers) // 4]
+    if validation:
+        cuts.insert(0, cuts[0] - max(1, cuts[0] // 4))
     return tuple(market.take(np.flatnonzero(market.frame.issuer_id.isin(group)))
                  for group in np.split(issuers, cuts))

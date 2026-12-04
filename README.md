@@ -1,31 +1,27 @@
 # QuantCal
 
-QuantCal estimates a fixed-rate bond’s fair-value z-spread, prices its contractual cash flows and produces prediction intervals. The Yubi Engineering Campus Challenge problem is **Illiquid Asset Valuation & Uncertainty Calibration**. Observed trades skew toward liquid bonds. QuantCal measures that shift and compares three calibration methods on the same unseen issuers.
+QuantCal estimates the z-spread and clean price of a regular fixed-rate bond and reports calibrated prediction intervals. It tackles **Yubi Engineering Campus Challenge Problem 2 — Illiquid Asset Valuation & Uncertainty Calibration**.
 
-## Run
+Illiquid bonds have sparse transaction prices. Because labels disproportionately come from liquid bonds, accuracy and interval coverage measured on observed trades may transfer poorly to the target population. QuantCal compares three conformal methods and tests how their coverage changes under observed selection, hidden selection and a conditional market stress.
 
-Use Python 3.12. Install pinned wheels once.
+## Quick start
+
+Use Python 3.12. The default benchmark generates its own inputs offline, fits the models and writes metrics, CSV/JSON predictions and plots to `results/`.
 
 ```bash
 python -m pip install --only-binary=:all: -r requirements-dev.lock
-make run
-make test
-```
-
-On Windows, or wherever GNU Make is unavailable, use these equivalent commands.
-
-```powershell
 python -m src.cli benchmark
-python -m pytest -q
 ```
 
-The historical sample benchmark uses boosting for the point forecasts and reports point error for both boosting and Ridge. It writes `results/metrics.json`, predictions in CSV and JSON, and five PNG reports. Application execution works offline. The Docker build needs registry and package-index access. Build and run the container with Docker:
+`make run` invokes the same benchmark. Its historical point forecasts use **boosting** and its error report compares both boosting and Ridge. The larger research studies use separate commands.
+
+Build and run the default sample in Docker with networking disabled during execution.
 
 ```bash
 docker build -t quantcal:submission . && docker run --rm --network none quantcal:submission
 ```
 
-To retain Docker artifacts, run a named container and copy its results before removing it.
+To keep the output, run a named container, copy its results, then remove it.
 
 ```bash
 docker run --name quantcal-report --network none quantcal:submission
@@ -33,34 +29,9 @@ docker cp quantcal-report:/results ./docker-results
 docker rm quantcal-report
 ```
 
-## Architecture
+## Example CLI workflow
 
-```mermaid
-flowchart LR
-    A[Market CSV or generator] --> B[Schema validation and cash-flow pricing]
-    B --> C[Observed price to spread]
-    B --> D[Observable features]
-    C --> E[Issuer-disjoint train and calibration splits]
-    D --> E
-    E --> F[Ridge, boosting and quantile models]
-    E --> G[Source vs target density ratio]
-    F --> H[Standard, weighted and Mondrian CQR]
-    G --> H
-    H --> I[Spread and clean-price intervals with reliability status]
-    I --> J[Held-out metrics, predictions and plots]
-```
-
-## Financial model
-
-For decimal spread `s`, dirty price is `sum(CF × exp(−(zero_rate + s) × years))`. Clean price subtracts accrued interest. The CSV uses decimal coupon and zero rates, spread basis points, and prices in the same currency and scale as the face value. To convert to price per 100, normalize both the face and the labels. For price targets, adaptive bracketing and Brent’s method recover the spread using log dirty-price residuals. Discounting sums positive cash flows in log space before converting the aggregate to price.
-
-Regular fixed-rate bullet and zero-coupon bonds use unadjusted contractual dates, a maturity-anchored schedule, and end-of-month rolls when maturity is at month end. Issue must align with that schedule. Coupons are fixed at annual coupon × face / frequency. The buyer receives cash flows strictly after settlement. Accrued interest prorates the regular coupon by elapsed day count over the coupon period and resets on coupon dates. `30E/360` caps each day at 30 and leaves February 28 and 29 unchanged. Discounting always uses ACT/365F to align cash-flow times with curve tenors. The curve interpolates continuously compounded zero rates linearly and holds endpoint rates flat beyond the supplied tenors.
-
-Supported settlement satisfies issue ≤ settlement < maturity. The scope excludes irregular stubs, adjusted payment calendars, ex-coupon periods, floaters, amortization, options and default recovery. Each row supplies a curve as of settlement. The model treats the curve and cash-flow terms as fixed inputs.
-
-The spread derivative is negative for positive future flows. Therefore, `[s_low, s_high]` maps to the inclusive bounds `[P(s_high), P(s_low)]` with the same coverage event in exact arithmetic. Distinct spreads, including a spread one binary64 step outside a boundary, can round to the same price. The benchmark records individual coverage-event disagreements using the reported endpoints with no tolerance or adjustment. The derivative weights discounted cash flows by their time to payment. Long-duration bonds are typically more price-sensitive for the same spread width.
-
-## External data and CLI
+**Ridge is the recommended operational point estimator** for the tested validation protocol. Set it explicitly when training. The artifact records the choice, and prediction uses that choice.
 
 ```bash
 python -m src.cli generate --seed 42 --size 6000 --output data/market.csv --truth-output data/truth.csv
@@ -68,115 +39,158 @@ python -m src.cli train --input data/market.csv --target observed_clean_price --
 python -m src.cli predict --input data/market.csv --model artifacts/demo-ridge.joblib --output results/demo-ridge.csv
 ```
 
-This runnable example uses Ridge and scores the supplied snapshot to demonstrate the output format. For operational inference, supply a prediction CSV with the observable fields below. Use a fresh issuer-disjoint snapshot for performance evaluation. Select `--point-estimator boosting` to train the historical boosting center. Prediction uses the estimator stored in the artifact. Model artifacts use joblib and must come from a trusted source with the same dependency versions.
+This example scores the generated snapshot to demonstrate the output format. Use independent issuers for performance evaluation. Choose `--point-estimator boosting` for a boosting artifact. Where available, pass an independent unlabeled CSV to `train --target-reference` to estimate density ratios. The same fitted quantile models and interval endpoints apply to either point estimator.
 
-Choose `--target-type z_spread_bps`, `clean_price`, or `dirty_price` to declare the label units. Use a blank target cell for an unlabeled row and keep its delimiter. Submit one unique header per column and the same field count on each row. Use plain numbers without percent or basis-point suffixes. The CLI uses your declared units because a numeric value alone can be valid in more than one unit system. The label column is required for training and optional for prediction. Additional columns, including truth and risk metadata, are ignored as model inputs. All observable columns below are required and have no defaults. The generator can write evaluation-only truth to a separate CSV.
+## Architecture
 
-| Required CSV columns | Format |
+```mermaid
+flowchart LR
+    A[Bond terms, zero curves, market features and labels] --> B[Validate inputs and price cash flows]
+    B --> C[Invert observed prices to z-spreads]
+    C --> D[Split by issuer]
+    D --> E[Fit point models and quantile tails]
+    D --> F[Estimate target/source density ratio]
+    E --> G[Calibrate standard, weighted and Mondrian CQR]
+    F --> G
+    G --> H[Map spread bounds to clean prices]
+    H --> I[Predictions, diagnostics and evaluation]
+```
+
+## Financial mathematics
+
+For decimal spread `s`, dirty price is `D(s) = Σ Cᵢ exp[−(rᵢ+s)tᵢ]` and clean price is `P(s) = D(s) − AI`, where `AI` is accrued interest. The pricer interpolates benchmark zero rates linearly and uses flat endpoint rates beyond the supplied tenors. Discount times use ACT/365F. The engine sums positive cash flows in log space and uses an adaptively bracketed Brent solver on log dirty prices to infer a spread.
+
+With fixed positive future cash flows and curve, the derivative of price with respect to spread is strictly negative. Thus the inclusive spread interval `[a,b]` maps to the inclusive clean-price interval `[P(b),P(a)]` and preserves the coverage event in exact arithmetic. Floating-point rounding can collapse distinct prices at numerical extremes, which the tests and coverage diagnostics explicitly check.
+
+## Statistical calibration
+
+Training fits preprocessing on labeled source issuers and estimates lower and upper conditional quantiles using histogram boosting. Each coverage level has separate quantile fits. The implementation orders crossed quantiles, then uses the nonnegative score `eᵢ = max(qlo − yᵢ, yᵢ − qhi, 0)`. Flooring avoids empty intervals from negative calibration offsets.
+
+| Method | Cutoff | Coverage assumptions |
+|---|---|---|
+| Standard CQR | `ceil((n + 1)(1 − α))` in the sorted calibration scores, with infinity if the requested rank exceeds the finite sample | Exchangeable calibration and target scores for marginal coverage |
+| Weighted CQR | Target-specific weighted quantile of calibration scores and the target bond's mass at infinity | Known likelihood ratio, overlap and stable conditional outcomes under covariate shift |
+| Mondrian CQR | Standard rank within fixed observed-liquidity buckets with boundaries at 1/3 and 2/3 | Exchangeability within each bucket, with infinite bounds at infeasible ranks |
+
+The classifier learns target probability `p(x)` from observed liquidity. It converts the estimate to `w(x) = [p(x)/(1 − p(x))] · n_source/n_target` to correct the fitted class prior. Weighted cutoffs compare the calibration masses with the extra target mass at positive infinity. Ratio estimation makes calibration approximate. ESS, `(Σw)²/Σw²`, measures weight concentration. It does not establish stability of the conditional outcome distribution.
+
+Primary references: Romano, Patterson and Candès, [Conformalized Quantile Regression](https://proceedings.neurips.cc/paper_files/paper/2019/hash/5103c3584b063c431bd1268e9b5e76fb-Abstract.html). Tibshirani, Barber, Candès and Ramdas, [Conformal Prediction Under Covariate Shift](https://proceedings.neurips.cc/paper_files/paper/2019/hash/8fb21ee7a2207526da55a679f0332de2-Abstract.html).
+
+## Model-selection evidence
+
+The Phase 4 study used issuer-disjoint training, validation, calibration and evaluation roles. Development seeds 200–209 selected Ridge using validation spread MAE before evaluation seeds 300–319 were opened. Validation MAE was 24.749 bp for Ridge versus 25.233 bp for boosting.
+
+| Fresh evaluation scenario | Ridge spread MAE | Boosting spread MAE | Seed-paired boosting minus Ridge, 95% CI |
+|---|---:|---:|---:|
+| Original generator | 28.44 bp | 29.68 bp | +0.91 to +1.57 bp |
+| Nonlinear variant | 29.54 bp | 30.40 bp | +0.44 to +1.26 bp |
+
+![Phase 4 point-model errors across the original and nonlinear generators](docs/figures/phase4-point-errors.png)
+
+The recommendation concerns the point estimator. Quantile boosting remains useful for estimating varying uncertainty. A point forecast can lie outside its independently calibrated interval. Operational outputs flag those cases without modifying endpoints.
+
+## Main experimental findings
+
+Phase 3 evaluated 14,490 target bonds across 20 populations, with 130,410 interval forecasts and zero spread-to-price coverage-event disagreements.
+
+| Calibration method | Mean coverage at 90% | Low-liquidity coverage | Mean width | Mean interval score |
+|---|---:|---:|---:|---:|
+| Standard | 88.45% | 86.56% | 8.743 | 11.432 |
+| Weighted | 89.59% | 87.66% | 9.049 | 11.429 |
+| Mondrian | 89.67% | 89.42% | 9.133 | 11.425 |
+
+Weighted and Mondrian gained 1.14 and 1.22 percentage points in seed-paired coverage over standard and produced wider intervals. Overall interval-score differences were inconclusive. The plot shows across-seed SD. Separate Student t intervals quantify uncertainty in mean seed performance or paired differences. Within-seed coverage tables use Wilson intervals.
+
+![Phase 3 calibration curves with across-seed standard deviation](docs/figures/phase3-calibration.png)
+
+## Stress-test findings
+
+The Phase 5 control and hidden-selection arms hold terms, hidden outcomes, issuer partitions and selection uniforms fixed. Both add `55U` bp to spreads for independent latent risk `U ∼ Uniform(−1, 1)`. At observed liquidity `L`, observable selection has label probability `p₀ = 0.08 + 0.84L`. Hidden selection has probability `expit(logit(p₀) − 2U)`. Only evaluation truth contains `U`. The regime arm keeps the exact control forecasts and adds `80(1−L)` bp to target outcomes. The mean realized shift was 45.82 bp.
+
+| Phase 5 scenario | Weighted coverage at 90% | Weighted low-liquidity coverage | Mean weighted ESS |
+|---|---:|---:|---:|
+| Observable selection | 90.08% | 88.73% | 436.58 |
+| Hidden selection | 82.80% | 78.37% | 520.96 |
+| Regime shift | 73.90% | 63.10% | 436.58 |
+
+Hidden selection still reduced weighted coverage by 6.16 percentage points when both arms were scored only on shared unlabeled IDs. All 393,840 interval forecasts agreed between spread and price coverage events. Under hidden selection ESS increased and overlap stayed clear while empirical coverage deteriorated. Under regime stress the model inputs, weights and intervals were identical to control, so the diagnostics could not signal the change in outcomes.
+
+![Phase 5 weighted calibration can deteriorate with healthy observed-feature ESS](docs/figures/phase5-ess-and-coverage.png)
+
+## Reproducibility and performance
+
+The Phase 6 clean clone was tested at `cca2a02bb3723ea0d81db4bf232a8b9ac0baaa99`. The three native seed-42 prediction files matched the verified historical output byte for byte. Native measurements used Windows 11, Ryzen 7 7435HS, Python 3.12.10, pinned packages and one numerical thread per library. The historical workload uses 6,000 generated bonds and 719 held-out target bonds.
+
+| Measurement | Verified result |
+|---|---:|
+| Native process wall time, median and range | 16.95 s, 16.81–18.31 s |
+| Native application time, median | 13.05 s |
+| Prepared-batch throughput, median | 1,686 bonds/s |
+| Complete single-bond prediction P50 | 26.66 ms |
+| Estimator-only P50, Ridge / boosting | 0.176 ms / 1.558 ms |
+| Cold Docker workflow, including builder bootstrap and offline execution | 112.86 s |
+
+Full single-bond prediction includes model inference, conformal calibration and pricing on prepared data. Estimator-only measurements exclude those additional stages. The cold container used `--network none` and no host mounts during execution. Initial Docker builds need registry and package-index access. [Phase 6 verification and environment](PHASE6_VERIFICATION.md).
+
+The earlier scale benchmark processed 60,000 rows in 45.52 s. Generation and cash-flow preparation took 33.05 s. Schedule reuse, compiled cash-flow pricing and chunked serialization are reasonable ways to address scaling costs.
+
+## Tests
+
+```bash
+python -m pytest -ra
+```
+
+The verified suite has 77 cases covering pricing and inversion, interval rank and infinity handling, issuer splits and hidden-label isolation, external CSV validation, CLI estimator metadata and reproducible research reporting. `make test` runs the suite where GNU Make is available. Operational checks also exercised independent target references, unseen categories and schedules, and unbounded intervals in CSV and JSON.
+
+## External input schema
+
+Each CSV uses unique column headers and the same number of fields on every row. Use plain numbers in the documented units. A blank target cell marks an unlabeled observation, and it retains its delimiter. The target column is required for training and optional for prediction. Required observable fields have no defaults. Additional columns do not enter model features.
+
+| Required columns | Format |
 |---|---|
-| `bond_id, issuer_id` | Nonempty identifiers. Bond IDs must be unique within a snapshot. |
-| `rating, sector` | Nonempty categories. Unseen categories use the encoder’s unknown-category behavior. |
+| `bond_id, issuer_id` | Nonempty text. Bond IDs are unique within a snapshot. |
+| `rating, sector` | Nonempty text categories. Unseen categories use the encoder's unknown-category behavior. |
 | `issue_date, settlement_date, maturity_date` | ISO dates, such as `2026-12-01`. |
-| `coupon_rate, coupon_frequency, face_value, day_count` | Coupon decimal in [0, 1], payments/year in {1, 2, 4, 12}, positive face, `ACT/365F` or `30E/360`. |
-| `issue_size, trades_30d, days_since_trade, bid_ask_bps` | Positive issue size, nonnegative integer trade counts and days, nonnegative basis point bid-ask spread. |
-| `market_volatility, liquidity_score` | Nonnegative volatility in decimal units and liquidity in [0, 1], increasing with liquidity. |
+| `coupon_rate, coupon_frequency, face_value, day_count` | Annual coupon as a decimal in [0, 1], payments/year in {1, 2, 4, 12}, positive face amount, and `ACT/365F` or `30E/360`. |
+| `issue_size, trades_30d, days_since_trade, bid_ask_bps` | Positive issue size, nonnegative integer counts and elapsed days, nonnegative bid-ask spread in basis points. |
+| `market_volatility, liquidity_score` | Nonnegative decimal volatility and liquidity score in [0, 1], with higher values more liquid. |
 | `zero_3m, zero_1y, zero_2y, zero_5y, zero_10y, zero_30y` | Continuously compounded decimal zero rates at 0.25, 1, 2, 5, 10 and 30 years. |
 
-One input row with a labeled clean price:
+Example labeled clean-price record:
 
 ```csv
 bond_id,issuer_id,rating,sector,issue_date,settlement_date,maturity_date,coupon_rate,coupon_frequency,face_value,day_count,issue_size,trades_30d,days_since_trade,bid_ask_bps,market_volatility,liquidity_score,zero_3m,zero_1y,zero_2y,zero_5y,zero_10y,zero_30y,observed_clean_price
 B001,I001,BBB,industrial,2022-12-31,2026-12-01,2032-12-31,0.07,2,100,30E/360,250000000,2,12,65,0.19,0.32,0.036,0.039,0.041,0.044,0.046,0.048,98.40
 ```
 
-Train on at least 20 labeled rows in the training partition and one in calibration, with considerably more rows for usable coverage at high confidence levels. Use `--target-reference` with independent unlabeled target issuers and bond IDs collected on or before the source settlement date. Otherwise, the training partition’s unlabeled rows supply this reference. With no reference, weighted output is unbounded and flagged `no_target_reference`. Prediction does not read target columns. Retrain artifacts from the frozen submission to use the audited calibration arithmetic.
+Declare `--target-type clean_price`, `dirty_price` or `z_spread_bps`. Prices use the same currency and amount scale as the supplied face value. Provide at least 20 labeled training rows and one labeled calibration row after the issuer split. Larger calibration sets are needed for informative intervals at high coverage. An optional `--target-reference` must supply independent unlabeled issuers and bond IDs from the source settlement date or earlier. Otherwise, the training partition's unlabeled rows are used. Reload only trusted joblib artifacts using the pinned versions.
 
-Outputs contain one row per bond, calibration method and coverage level. The standard and Mondrian ESS fields report sample counts. The weighted method reports the effective count after reweighting, flags ESS below 20 or estimated ratios above 10, and keeps the original weights. An unbounded interval has infinite spread endpoints, clean-price lower limit equal to negative accrued interest, and infinite upper price. CSV writes infinities as `-inf` or `inf`, while JSON uses `null`. Inspect `uninformative_interval`, `insufficient_overlap` and `reliability_status`. The weight can be missing when no target reference was fitted.
-
-| `reliability_status` | Meaning |
+| Diagnostic | Interpretation |
 |---|---|
-| `ok` | The applicable checks did not flag the result. Standard and Mondrian do not run the weighted overlap screen. |
-| `low_overlap` | The weighted ESS or estimated density ratio triggered its screening threshold. |
-| `unbounded` | The conformal spread interval has an infinite endpoint. |
-| `unbounded_low_overlap` | The spread interval is unbounded and the weighted overlap screen flagged it. |
-| `no_target_reference` | Weighted calibration lacked an unlabeled target reference and returned an unbounded interval. |
-| `price_overflow` | A finite spread interval produced a price endpoint or width outside the numeric range. |
-| `price_resolution_limited` | A finite spread interval collapsed in price space or an endpoint rounded to the clean-price floor. |
+| `ok` | Applicable checks found no issue. Standard and Mondrian do not run the weighted overlap screen. |
+| `low_overlap` | Weighted ESS is below 20 or the estimated target/source ratio exceeds 10. |
+| `unbounded` / `unbounded_low_overlap` | The conformal spread interval has an infinite endpoint. The second status also has a weighted overlap flag. |
+| `no_target_reference` | Weighted calibration lacks a target reference and returns an unbounded interval. |
+| `price_overflow` / `price_resolution_limited` | A finite spread interval overflows in price units, collapses, or reaches the representable clean-price floor. |
 
-ESS measures weight concentration. An overlap screen with no flags provides no evidence that conditional outcomes are stable. Estimated density ratios give approximate calibration, and hidden selection or regime changes can cause undercoverage. These are prediction intervals for future bond outcomes rather than confidence intervals for the estimated mean. The `point_outside_interval` flag leaves the calibrated endpoints in place.
+CSV represents infinities as `-inf` or `inf`, and JSON represents them as `null`. Inspect `uninformative_interval`, `insufficient_overlap` and `point_outside_interval` alongside the status. A clean price can approach negative accrued interest when its dirty price approaches zero.
 
-## Statistical calibration
+## Supported instruments
 
-QuantCal fits Ridge and boosting point models and two quantile regressors per requested level. Fixed preprocessing fits on labeled training rows. It resolves crossing with the pointwise minimum and maximum. Scores are `max(q_low − y, y − q_high, 0)`. Flooring at zero gives conservative expansions and avoids empty intervals. Calibration uses the displayed decimal coverage level and exact comparisons against the finite sample ranks or supplied weight masses.
+Regular fixed-rate bullet and zero-coupon bonds use unadjusted contractual dates and maturity-anchored schedules. Month-end maturities roll at month end. Accrued interest prorates the regular coupon by elapsed day count over the coupon interval and resets on coupon dates. European 30E/360 caps each day at 30 and leaves February 28 and 29 unchanged. Settlement satisfies issue ≤ settlement < maturity. Irregular stubs, business-day adjustment, ex-coupon periods, floaters, amortization, options and default recovery are outside the current scope.
 
-The benchmark uses fixed model settings with early stopping disabled. For future model selection, `split_issuers(..., benchmark=True, validation=True)` reserves validation issuers from the original training allocation and returns train, validation, calibration and final test partitions. Choose model settings using training and validation only, before opening calibration or final test outcomes.
+## Limitations
 
-- **Standard CQR.** Use the order statistic at `ceil((n+1) × coverage)`. If the rank is larger than the calibration sample, the radius is infinite. Marginal finite-sample coverage requires exchangeability between calibration and the future observation. [Romano, Patterson and Candès](https://proceedings.neurips.cc/paper_files/paper/2019/hash/5103c3584b063c431bd1268e9b5e76fb-Abstract.html).
-- **Weighted CQR.** A cubic logistic classifier models domain membership using observed liquidity. Its odds are corrected by the actual source-to-target training count ratio. Sorted calibration scores have masses proportional to their density ratios, with the test bond’s own mass at positive infinity. ESS is `sum(w)^2 / sum(w^2)`. The theoretical result requires the true ratio, common conditional outcomes and overlap. The estimated ratio gives approximate calibration. This implementation assumes liquidity captures the selection mechanism, so selection driven by omitted variables or outcome-dependent missingness can invalidate it. [Tibshirani, Barber, Candès and Ramdas](https://proceedings.neurips.cc/paper_files/paper/2019/hash/8fb21ee7a2207526da55a679f0332de2-Abstract.html).
-- **Mondrian CQR.** Fixed liquidity cutoffs at 1/3 and 2/3 define low, medium and high buckets. Apply the split quantile within each bucket. Sparse buckets yield infinite intervals at infeasible ranks. Bucket-level validity requires within-bucket exchangeability. Changing the liquidity mix within a bucket can break that assumption.
+Predictions target the supplied label process. The controlled generator equates synthetic transaction labels with fair value, while observed market trades can be noisy or execution-dependent. The evidence does not validate real-market fair values. Repeated or correlated bonds within issuers need a separate dependence analysis. Hidden-variable selection and changing market regimes can break calibration assumptions, even inside a Mondrian bucket. These are prediction intervals for bond outcomes rather than confidence intervals for the conditional mean. An `ok` status does not establish valid coverage.
 
-The controlled benchmark uses independent synthetic issuers and no transaction noise. Selection depends on observed liquidity alone, and the labeled clean prices equal the synthetic fair values. The target is the held-out set of unobserved-price bonds. For external observations, inference targets the supplied label process. No latent fair-value guarantee follows from calibration against noisy transactions.
-
-Issuer-disjoint splits prevent cross-partition issuer reuse. Multiple bonds in a calibration issuer can still have correlated scores, so the row-level conformal guarantees require separate justification for such data. Estimated ratios and overlap flags are diagnostics. They cannot establish support or stable conditional outcomes, and upstream market features must be available as of the prediction date.
-
-## Measured submission evaluation
-
-The default study used 6,000 bonds and seed 42. It fit on 1,541 observed labels and 1,459 unlabeled target reference rows. It calibrated on 776 observed labels and evaluated 719 held-out target bonds. Source calibration mean liquidity was 0.606 versus 0.419 for the test target.
-
-| Method | Coverage at 80% | Coverage at 90% | Coverage at 95% | Mean price width at 90% |
-|---|---:|---:|---:|---:|
-| Standard | 80.9% | 91.1% | 93.7% | 9.89 |
-| Weighted | 82.8% | 91.5% | 94.2% | 10.10 |
-| Mondrian | 83.3% | 92.4% | 95.3% | 10.70 |
-
-Spread MAE/RMSE was 28.41/36.40 bp for Ridge and 30.02/38.70 bp for boosting. Clean-price MAE/RMSE was 1.86/2.55 and 1.98/2.76 respectively. Weighted ESS was about 468, and each method returned finite intervals across the default target set. At seed 77, standard and weighted both reached 88.6% at 90% nominal. Higher empirical coverage in a single run can come at the cost of wider intervals. Full outputs include per-bucket coverage, Wilson intervals, width, interval scores and the uninformative rate. Wilson intervals describe evaluation variability for independent synthetic issuers given the fitted procedure. Repeated issuers or correlated market observations would require grouped uncertainty estimates.
-
-On Windows 11 with an AMD Ryzen 7 7435HS, Python 3.12.10 and one numerical thread, the benchmark took 8.82 s in the application and 12.15 s wall-clock after dependencies were installed. Training took 2.38 s and prepared-batch throughput was 2,908 bonds/s. For 50 single-bond calls measured after input preparation, p50/p95/p99 were 19.5/24.6/25.0 ms. At 60,000 rows, the benchmark took 45.52 s, of which generation and preparation took 33.05 s.
-
-An isolated empty-cache Docker build downloaded the base and pinned wheels, built the image in 93.03 s and completed the build plus offline run in 109.24 s. The separate BuildKit bootstrap took 46.8 s. With the base already cached, the image built in 66.00 s with a fresh 47.4 s dependency-install and check step, and the offline container ran in 15.69 s. Download speeds affect first-time setup.
-
-```bash
-python -m src.cli benchmark --seed 77 --output results/seed77
-python -m src.cli benchmark --size 60000 --output results/scale
-python -m src.cli benchmark --regime-shift-bps 80 --output results/regime-stress
-```
-
-The regime stress shifts only held-out fair spreads by 80 bp × (1 − liquidity) and reprices them. Models and intervals are held fixed. At 90% nominal, stress coverage fell to 61.3% (standard), 62.6% (weighted) and 67.5% (Mondrian). Use separate output paths when comparing runs. See [technical defense notes](DEFENSE.md).
-
-## Reproduce the Phase 3 study
+## Research reproduction
 
 ```bash
 python -m src.multiseed --output results/phase3-multiseed
-```
-
-The research command runs seeds 100–119 for the original controlled missingness scenario. It generates 6,000 bonds per seed and independently fits the preprocessing, Ridge and boosting models, density ratio, and three calibrators at the preset 80%, 90% and 95% levels. The issuer-split generator uses a separate deterministic seed namespace, so a population seed does not also supply a different population's partition stream. The default benchmark still uses its historical split and workload.
-
-The command writes the aggregate, paired, liquidity and per-seed CSVs, a JSON summary and five PNGs. It also keeps each seed's benchmark reports and predictions under `seeds/`. Means give each population equal weight. Across-seed SD describes population-to-population variation. The two-sided 95% Student t intervals describe uncertainty in the mean or in a seed-paired difference. The individual benchmark reports retain Wilson intervals for the within-seed test populations. Paired intervals are unadjusted exploratory comparisons. Width and score summaries report the number of usable seeds if an unbounded interval makes an outcome nonfinite. Bucket calibration counts describe labeled support within each bucket. Effective counts describe the calibration actually used by the method.
-
-## Reproduce the Phase 4 point-estimator study
-
-```bash
 python -m src.point_study --output results/phase4-point-estimation
-python -m src.cli generate --scenario nonlinear --output data/nonlinear.csv
-```
-
-The original mean spread in bp is a sum of convex credit-rating and illiquidity terms, a log-maturity term, a sector offset, a volatility term and a credit-by-volatility interaction. In the original generator the credit-rating term is `17k^1.6`, the illiquidity term is `90(1−L)^1.7` and the credit-by-volatility interaction is `30vk`. The noise standard deviation varies by rating, liquidity and volatility. One-hot ratings and sectors let Ridge represent their discrete main effects, while histogram boosting can represent interactions through splits. Neither mechanism by itself explains a difference in held-out performance.
-
-The opt-in nonlinear mean adds `80(k/4)^2 d + 75(1−L)^2 (v−0.06)/0.32 + beta_sector d`, where `k` is the rating index from 0 to 4, `L` is liquidity, `v` is observable volatility, and `d = t/(t+5)` for remaining maturity `t` in years. Sector coefficients are −7, 14, −10 and 20 bp for financials, industrial, utility and technology. These bounded additions model a larger term premium for weaker credits and a higher illiquidity premium in volatile markets. Both scenarios use the same observable inputs, noise draws and trade-selection draws within a seed. The label probability remains `0.08 + 0.84L`.
-
-Development seeds 200–209 use issuer-disjoint training, model-selection validation, conformal calibration and final test roles in a 37.5/12.5/25/25 split. The study locks one estimator using observed validation spread MAE averaged equally across development seeds and scenarios. The half-training comparison is a fixed sensitivity check. Evaluation seeds 300–319 open only their training and calibration labels before inference, then join latent values for the unlabeled test cohort. The existing quantile and conformal intervals retain their original semantics. The study reports when the selected point lies outside them. Point-model latency includes prediction and cash-flow pricing on already prepared inputs. The original single-seed benchmark retains its historical point estimator and split.
-
-## Reproduce the Phase 5 stress study
-
-```bash
 python -m src.stress_study --output results/phase5-stress-testing
-python -m src.cli train --input data/market.csv --target observed_clean_price --target-type clean_price --point-estimator ridge
 ```
 
-Operational training accepts `--point-estimator ridge` or `--point-estimator boosting` and records the choice in the model artifact. Operational predictions include `point_estimator` and `point_outside_interval`. The flag uses inclusive spread bounds. The quantile fits and interval endpoints are independent of the selected point estimator. Version-3 artifacts from before this option use their historical boosting estimator. The historical benchmark and Phase 3 retain their existing outputs.
+Phase 3 uses seeds 100–119. Phase 4 develops on 200–209 and evaluates on 300–319. Phase 5 uses 400–419. The opt-in nonlinear generator is also available with `python -m src.cli generate --scenario nonlinear --output data/nonlinear.csv`. Each study writes its own configuration or summary, per-seed and paired results, and plots under its output directory. The PNGs shown here are byte-identical copies of verified study figures. [Development results and provenance](DEVELOPMENT_LOG.md).
 
-The study uses seeds 400–419 and 6,000 bonds per seed. The two selection arms share covariates, issuers, outcomes, the partition and a draw from Uniform(0, 1) used to decide label availability. Independent latent credit risk `U ∼ Uniform(−1, 1)` adds `55U` bp to each original spread. With observed liquidity `L`, the observable arm uses label probability `p₀ = 0.08 + 0.84L`. The hidden arm uses `p₁ = expit(logit(p₀) − 2U)`, making high latent risk reduce trading odds at fixed liquidity. Only evaluation truth contains `U`. The naturally unlabeled populations can differ, so the paired analysis also evaluates on bonds unlabeled in both arms.
-
-The regime scenario scores the exact control target forecasts against spreads increased by `80(1−L)` bp. Benchmark curves, covariates, fitted models, calibration scores and intervals stay fixed. The realized shift varies by bond. Both stress comparisons report seed-paired uncertainty, and the per-seed reports retain the within-population Wilson intervals.
-
-Under covariate shift the feature distribution changes while `P(Y|X)` stays stable. With overlap, the known density ratio and the appropriate weighted exchangeability assumptions, weighted conformal can recover marginal coverage on the new feature distribution. Hidden selection changes the latent-risk mix within observed covariate values because selection depends on outcome-related missing information. Weighting observable features alone cannot generally repair that change in `P(Y|X)`. Concept shift changes `P(Y|X)` even at fixed target features. The observed-feature weight and overlap checks provide no general way to identify either violation. Mondrian still requires exchangeability within each bucket for its group-level coverage claim.
+[Technical defense guide](DEFENSE.md) · [AI assistance audit](AI_AUDIT.md) · [Submission report](SUBMISSION.md) · [Engineering verification](PHASE6_VERIFICATION.md)

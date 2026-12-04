@@ -4,7 +4,7 @@
 - **Candidate Name** — Vishnu S L
 - **Institution & Roll Identifier** — Vellore Institute of Technology | 23BRS1122
 - **GitHub Repository Link** — [QuantCal](https://github.com/vishnu141205/QuantCal)
-- **Target Commit Hash** — `cca2a02bb3723ea0d81db4bf232a8b9ac0baaa99` (verified implementation reference). The exact frozen submission SHA will be recorded separately after the approved merge.
+- **Target Commit Hash** — `cca2a02bb3723ea0d81db4bf232a8b9ac0baaa99` (verified implementation reference). The annotated `v1.0.1-submission` tag identifies the frozen checkout; its exact SHA is supplied separately.
 
 ## 1. Problem Definition
 
@@ -20,7 +20,7 @@ The Python CLI supports `generate`, `train`, `predict` and `benchmark`. External
 
 ## 4. System Architecture & Technical Approach
 
-For cash flow `Cᵢ`, zero rate `rᵢ` and payment time `tᵢ`, dirty price is `D(s)=Σ Cᵢ exp[−(rᵢ+s)tᵢ]`. Clean price is `P(s)=D(s)−AI`, where `AI` is accrued interest. Brent's method inverts log dirty prices. Ridge estimates the center and separate histogram boosters estimate quantile tails. CQR scores use `eᵢ=max(qlo−yᵢ,yᵢ−qhi,0)`. Standard CQR uses rank `ceil((n+1)(1−α))`, with infinity beyond the finite calibration sample. Mondrian CQR repeats that calculation within fixed liquidity buckets. If `p(x)` is classifier target probability, weighted CQR uses `w(x)=[p(x)/(1−p(x))]·n_source/n_target`. Its weighted score distribution includes the test bond's weight at positive infinity. Standard needs exchangeability, including within buckets for Mondrian. Known-ratio marginal coverage requires overlap and stable conditional outcomes under covariate shift. Fitted-ratio coverage is approximate.
+For cash flow `Cᵢ`, zero rate `rᵢ` and payment time `tᵢ`, dirty price is `D(s)=Σ Cᵢ exp[−(rᵢ+s)tᵢ]`. Clean price is `P(s)=D(s)−AI`, where `AI` is accrued interest. Brent's method inverts log dirty prices. Ridge estimates the point spread; histogram boosters estimate conditional quantiles. CQR scores use `eᵢ=max(qlo−yᵢ,yᵢ−qhi,0)`. Standard CQR uses rank `ceil((n+1)(1−α))`, with infinity beyond the finite calibration sample. Mondrian CQR repeats that calculation within fixed liquidity buckets. If `p(x)` is classifier target probability, weighted CQR uses `w(x)=[p(x)/(1−p(x))]·n_source/n_target`. Its weighted score distribution includes the test bond's weight at positive infinity. Standard needs exchangeability, including within buckets for Mondrian. Known-ratio marginal coverage requires overlap and stable conditional outcomes under covariate shift. Fitted-ratio coverage is approximate.
 
 ## 5. Invariants, Concurrency & Edge Conditions
 

@@ -8,10 +8,20 @@ import pandas as pd
 from .bond_pricing import Bond, Pricer, ZeroCurve, shift_months
 from .config import CURVE_COLUMNS, CURVE_TENORS
 
+MARKET_SCENARIOS = ("original", "nonlinear")
+NONLINEAR_PREMIA = {
+    "credit_maturity_bps": 80.,
+    "liquidity_volatility_bps": 75.,
+    "sector_maturity_bps": (-7., 14., -10., 20.),
+    "maturity_scale_years": 5.,
+}
 
-def generate_market(size: int, seed: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+
+def generate_market(size: int, seed: int, *, scenario: str = "original") -> tuple[pd.DataFrame, pd.DataFrame]:
     if size < 1:
         raise ValueError("Market size must be positive")
+    if scenario not in MARKET_SCENARIOS:
+        raise ValueError(f"Unsupported market scenario {scenario!r}")
     rng = np.random.default_rng(seed)
     market, truth = [], []
     settlement = date(2026, 12, 1)
@@ -37,6 +47,13 @@ def generate_market(size: int, seed: int) -> tuple[pd.DataFrame, pd.DataFrame]:
         mean_spread = (32 + 17 * rating_index ** 1.6 + 22 * np.log1p(years)
                        + (0, 16, -9, 25)[sector_index] + 90 * (1 - liquidity) ** 1.7
                        + 115 * volatility + 30 * volatility * rating_index)
+        if scenario == "nonlinear":
+            maturity_factor = years / (years + NONLINEAR_PREMIA["maturity_scale_years"])
+            mean_spread += (
+                NONLINEAR_PREMIA["credit_maturity_bps"] * (rating_index / 4) ** 2 * maturity_factor
+                + NONLINEAR_PREMIA["liquidity_volatility_bps"] * (1 - liquidity) ** 2 * (volatility - .06) / .32
+                + NONLINEAR_PREMIA["sector_maturity_bps"][sector_index] * maturity_factor
+            )
         sigma = 8 + 36 * (1 - liquidity) ** 2 + 4 * rating_index + 25 * volatility
         fair_spread = float(mean_spread + rng.normal(0, sigma))
         bond = Bond(issue, settlement, maturity, coupon, frequency, 100., day_count)

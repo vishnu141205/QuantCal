@@ -12,7 +12,7 @@ import joblib
 from threadpoolctl import threadpool_limits
 
 from .config import DEFAULT_COVERAGES, TYPES
-from .data_generator import generate_market
+from .data_generator import MARKET_SCENARIOS, generate_market
 from .data_loader import prepare, read_csv, split_issuers
 from .evaluation import benchmark, write_predictions
 from .pipeline import Valuation, fit
@@ -34,6 +34,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     generate = commands.add_parser("generate", help="Generate a controlled synthetic market")
     generate.add_argument("--output", type=Path, required=True)
     generate.add_argument("--truth-output", type=Path, help="Optional separate evaluation-only CSV")
+    generate.add_argument("--scenario", choices=MARKET_SCENARIOS, default="original")
     bench = commands.add_parser("benchmark", help="Fit, evaluate and save reports")
     bench.add_argument("--output", type=Path, default=Path("results"))
     bench.add_argument("--regime-shift-bps", type=float, default=0.,
@@ -63,7 +64,7 @@ def run(args: argparse.Namespace) -> None:
     if args.command == "generate":
         if args.truth_output and args.truth_output.resolve() == args.output.resolve():
             raise ValueError("Market and truth outputs must be separate files")
-        market, truth = generate_market(args.size, args.seed)
+        market, truth = generate_market(args.size, args.seed, scenario=args.scenario)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         market.to_csv(args.output, index=False)
         if args.truth_output:

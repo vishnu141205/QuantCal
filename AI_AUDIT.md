@@ -53,3 +53,7 @@ Three native runs per checkout were interleaved with the same interpreter and pi
 ## Phase 3 study setup, December 4, 2026
 
 The first AI-written study runner called the historical benchmark with consecutive generation seeds and its default `seed + 1` issuer split. The resulting split stream for one population reused the initial generator seed for the next population. The pilot was stopped before aggregation. The final study derives the issuer split from a separate NumPy seed namespace for each population, retains the existing issuer split proportions and refits every seed. A test verifies that these streams are distinct and that the first coverage-event mismatch stops collection. The historical single-seed command still uses its original partition.
+
+## Phase 4 point-estimator investigation, December 4, 2026
+
+The initial AI-written comparison plot passed null standard deviations from single-seed reports to Matplotlib. The end-to-end smoke test reached reporting and failed when Matplotlib rejected `None` error-bar values. The plot now passes floating-point NaN for unavailable uncertainty bars while retaining JSON nulls and blank CSV values. The same smoke test verifies that validation opens only the designated development training and validation labels and that the model-selection record exists before any evaluation outcomes are opened.

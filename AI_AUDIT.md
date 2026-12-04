@@ -57,3 +57,7 @@ The first AI-written study runner called the historical benchmark with consecuti
 ## Phase 4 point-estimator investigation, December 4, 2026
 
 The initial AI-written comparison plot passed null standard deviations from single-seed reports to Matplotlib. The end-to-end smoke test reached reporting and failed when Matplotlib rejected `None` error-bar values. The plot now passes floating-point NaN for unavailable uncertainty bars while retaining JSON nulls and blank CSV values. The same smoke test verifies that validation opens only the designated development training and validation labels and that the model-selection record exists before any evaluation outcomes are opened.
+
+## Phase 5 stress testing, December 4, 2026
+
+The first AI-written regime regression expected a zero mean-width difference in every cell. A small-sample test produced genuinely unbounded intervals under both control and stress. Because the mean width was nonfinite, those paired differences were undefined even though both scenarios used the original bounds. The regression now checks exact agreement of defined widths and preserves missing differences and their counts. The regime report checks identical full-target counts and widths, and it accepts two matching missing widths without treating them as zero.

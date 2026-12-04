@@ -15,7 +15,7 @@ from .config import DEFAULT_COVERAGES, TYPES
 from .data_generator import MARKET_SCENARIOS, generate_market
 from .data_loader import prepare, read_csv, split_issuers
 from .evaluation import benchmark, write_predictions
-from .pipeline import Valuation, fit
+from .pipeline import POINT_ESTIMATORS, Valuation, fit
 
 
 def parse_alpha(value: str) -> Decimal:
@@ -45,6 +45,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     train.add_argument("--target-type", required=True, choices=TYPES)
     train.add_argument("--target-reference", type=Path, help="Independent unlabeled target CSV")
     train.add_argument("--model", type=Path, default=Path("artifacts/model.joblib"))
+    train.add_argument("--point-estimator", choices=POINT_ESTIMATORS, default="boosting")
     predict = commands.add_parser("predict", help="Apply a trusted local valuation artifact")
     predict.add_argument("--input", type=Path, required=True)
     predict.add_argument("--model", type=Path, required=True)
@@ -77,7 +78,7 @@ def run(args: argparse.Namespace) -> None:
         if not isinstance(valuation, Valuation):
             raise ValueError("Expected a QuantCal valuation artifact")
         market = prepare(read_csv(args.input))
-        write_predictions(valuation.predict(market), args.output)
+        write_predictions(valuation.predict(market, include_point_diagnostics=True), args.output)
         print(f"Wrote predictions for {len(market.frame)} bonds to {args.output}")
         return
     coverages = ((float(Context(prec=40).subtract(Decimal(1), args.alpha)),)
@@ -91,7 +92,7 @@ def run(args: argparse.Namespace) -> None:
     market = prepare(read_csv(args.input), args.target, args.target_type)
     training, calibration = split_issuers(market, args.seed, benchmark=False)
     target = prepare(read_csv(args.target_reference)) if args.target_reference else None
-    valuation = fit(training, calibration, coverages, args.seed, target)
+    valuation = fit(training, calibration, coverages, args.seed, target, point_estimator=args.point_estimator)
     args.model.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=args.model.parent, delete=False) as temporary:
         destination = Path(temporary.name)
@@ -101,6 +102,7 @@ def run(args: argparse.Namespace) -> None:
     finally:
         destination.unlink(missing_ok=True)
     print(json.dumps({"model": str(args.model), "calibration_labels": valuation.calibration_count,
+                      "point_estimator": valuation.point_estimator,
                       "weighted_available": valuation.density is not None}))
 
 

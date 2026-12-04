@@ -14,7 +14,7 @@ from threadpoolctl import threadpool_info
 
 from .conformal import BUCKETS, METHODS
 from .data_generator import generate_market
-from .data_loader import prepare, split_issuers
+from .data_loader import Market, prepare, split_issuers
 from .pipeline import fit
 
 
@@ -66,6 +66,16 @@ def write_predictions(predictions: pd.DataFrame, output: Path) -> None:
         predictions.to_csv(output, index=False)
 
 
+def shift_target_truth(target: Market, truth: pd.DataFrame, shift_bps: float) -> pd.DataFrame:
+    """Change target outcomes at fixed covariates and price each updated spread."""
+    aligned = target.frame[["bond_id"]].merge(truth, on="bond_id", validate="one_to_one")
+    if shift_bps:
+        aligned["fair_spread_bps"] += shift_bps * (1 - target.features.liquidity_score.to_numpy())
+        aligned["fair_clean_price"] = [pricer.clean(spread)
+                                       for pricer, spread in zip(target.pricers, aligned.fair_spread_bps, strict=True)]
+    return aligned
+
+
 def benchmark(size: int, seed: int, coverages: tuple[float, ...], output: Path,
               regime_shift_bps: float = 0., *, split_seed: int | None = None) -> dict:
     if not np.isfinite(regime_shift_bps) or not 0 <= regime_shift_bps <= 10_000:
@@ -93,13 +103,7 @@ def benchmark(size: int, seed: int, coverages: tuple[float, ...], output: Path,
         valuation.predict(example)
         latencies.append((perf_counter() - start) * 1000)
 
-    truth = target.frame[["bond_id"]].merge(truth, on="bond_id", validate="one_to_one")
-    if regime_shift_bps:
-        illiquidity = 1 - target.features.liquidity_score.to_numpy()
-        truth["fair_spread_bps"] += regime_shift_bps * illiquidity
-        truth["fair_clean_price"] = [
-            pricer.clean(spread) for pricer, spread in zip(target.pricers, truth.fair_spread_bps)
-        ]
+    truth = shift_target_truth(target, truth, regime_shift_bps)
     matrix = valuation.models.transform.transform(target.features)
     errors = {}
     for name, model in [("ridge", valuation.models.baseline), ("boosting", valuation.models.point)]:

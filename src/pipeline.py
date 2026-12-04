@@ -11,6 +11,7 @@ from .data_loader import Market
 from .models import Models
 
 ARTIFACT_VERSION = 3
+POINT_ESTIMATORS = ("boosting", "ridge")
 
 
 @dataclass
@@ -26,13 +27,15 @@ class Valuation:
     density: DensityRatio | None
     calibration: dict[float, Calibration]
     calibration_count: int
+    point_estimator: str = "boosting"
     artifact_version: int = field(init=False, default_factory=lambda: ARTIFACT_VERSION)
 
-    def predict(self, market: Market) -> pd.DataFrame:
+    def predict(self, market: Market, *, include_point_diagnostics: bool = False) -> pd.DataFrame:
         if getattr(self, "artifact_version", None) != ARTIFACT_VERSION:
             raise ValueError("Model artifact predates the current pricing and feature rules; retrain with this version")
         matrix = self.models.transform.transform(market.features)
-        points = self.models.point.predict(matrix)
+        estimator = self.models.baseline if self.point_estimator == "ridge" else self.models.point
+        points = estimator.predict(matrix)
         dirty = np.array([pricer.dirty(spread) for pricer, spread in zip(market.pricers, points)])
         if not np.isfinite(dirty).all():
             raise ValueError("Point prediction overflows pricing range; check target units")
@@ -84,11 +87,18 @@ class Valuation:
                     effective_calibration_sample_size=ess, insufficient_overlap=overlap,
                     uninformative_interval=uninformative, reliability_status=status,
                 )))
-        return pd.concat(frames, ignore_index=True)
+        predictions = pd.concat(frames, ignore_index=True)
+        if include_point_diagnostics:
+            predictions["point_estimator"] = self.point_estimator
+            predictions["point_outside_interval"] = ~predictions.estimated_z_spread_bps.between(
+                predictions.lower_spread_bps, predictions.upper_spread_bps)
+        return predictions
 
 
 def fit(training: Market, calibration: Market, coverages: tuple[float, ...],
-        seed: int, target_reference: Market | None = None) -> Valuation:
+        seed: int, target_reference: Market | None = None, *, point_estimator: str = "boosting") -> Valuation:
+    if point_estimator not in POINT_ESTIMATORS:
+        raise ValueError(f"Point estimator must be one of {POINT_ESTIMATORS}")
     if not coverages or len(set(coverages)) != len(coverages) or any(
         not 0 < coverage < 1 for coverage in coverages
     ):
@@ -132,4 +142,4 @@ def fit(training: Market, calibration: Market, coverages: tuple[float, ...],
             {key: (split_radius(group, coverage), len(group)) for key, group in by_bucket.items()},
             WeightedScores.fit(scores, weights) if weights is not None else None,
         )
-    return Valuation(models, density, calibrators, len(labeled_cal.frame))
+    return Valuation(models, density, calibrators, len(labeled_cal.frame), point_estimator)

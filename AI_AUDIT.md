@@ -61,3 +61,7 @@ The initial AI-written comparison plot passed null standard deviations from sing
 ## Phase 5 stress testing, December 4, 2026
 
 The first AI-written regime regression expected a zero mean-width difference in every cell. A small-sample test produced genuinely unbounded intervals under both control and stress. Because the mean width was nonfinite, those paired differences were undefined even though both scenarios used the original bounds. The regression now checks exact agreement of defined widths and preserves missing differences and their counts. The regime report checks identical full-target counts and widths, and it accepts two matching missing widths without treating them as zero.
+
+## Phase 6 engineering verification, December 4, 2026
+
+The previous CSV reader delegated raw parsing directly to pandas. Regression cases showed that duplicate headers were silently renamed, ragged rows were accepted, compact ISO dates were inferred as integers, and lexical category codes such as `01` and `001` collapsed to the same code. Numeric conversion errors sometimes omitted the relevant column or declared units. The revised reader checks raw headers and record widths, preserves dates and categories as text, and reports actionable conversion errors. Six contract cases failed against the previous reader. The test suite now checks these paths alongside valid unseen monthly schedules, invalid dates, explicit blank observations, and isolation of additional truth fields.

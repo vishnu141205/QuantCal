@@ -19,7 +19,7 @@ python -m src.cli benchmark
 python -m pytest -q
 ```
 
-The benchmark writes `results/metrics.json`, predictions in CSV and JSON, and five PNG reports. Application execution works offline. The Docker build needs registry and package-index access. Build and run the container with Docker:
+The historical sample benchmark uses boosting for the point forecasts and reports point error for both boosting and Ridge. It writes `results/metrics.json`, predictions in CSV and JSON, and five PNG reports. Application execution works offline. The Docker build needs registry and package-index access. Build and run the container with Docker:
 
 ```bash
 docker build -t quantcal:submission . && docker run --rm --network none quantcal:submission
@@ -64,11 +64,13 @@ The spread derivative is negative for positive future flows. Therefore, `[s_low,
 
 ```bash
 python -m src.cli generate --seed 42 --size 6000 --output data/market.csv --truth-output data/truth.csv
-python -m src.cli train --input data/market.csv --target observed_clean_price --target-type clean_price --coverage 0.80 0.90 0.95
-python -m src.cli predict --input data/illiquid.csv --model artifacts/model.joblib --output results/live.csv
+python -m src.cli train --input data/market.csv --target observed_clean_price --target-type clean_price --point-estimator ridge --coverage 0.80 0.90 0.95 --model artifacts/demo-ridge.joblib
+python -m src.cli predict --input data/market.csv --model artifacts/demo-ridge.joblib --output results/demo-ridge.csv
 ```
 
-Use `z_spread_bps`, `clean_price`, or `dirty_price` explicitly with `--target-type`. A blank target cell marks an unlabeled row. Supply a prediction CSV with the observable fields below. The generator can produce an evaluation-only truth CSV separately. Use a single settlement snapshot for training and a fresh issuer-disjoint snapshot for formal evaluation. Model artifacts use joblib and must come from a trusted source with the same dependency versions.
+This runnable example uses Ridge and scores the supplied snapshot to demonstrate the output format. For operational inference, supply a prediction CSV with the observable fields below. Use a fresh issuer-disjoint snapshot for performance evaluation. Select `--point-estimator boosting` to train the historical boosting center. Prediction uses the estimator stored in the artifact. Model artifacts use joblib and must come from a trusted source with the same dependency versions.
+
+Choose `--target-type z_spread_bps`, `clean_price`, or `dirty_price` to declare the label units. Use a blank target cell for an unlabeled row and keep its delimiter. Submit one unique header per column and the same field count on each row. Use plain numbers without percent or basis-point suffixes. The CLI uses your declared units because a numeric value alone can be valid in more than one unit system. The label column is required for training and optional for prediction. Additional columns, including truth and risk metadata, are ignored as model inputs. All observable columns below are required and have no defaults. The generator can write evaluation-only truth to a separate CSV.
 
 | Required CSV columns | Format |
 |---|---|
@@ -91,11 +93,21 @@ Train on at least 20 labeled rows in the training partition and one in calibrati
 
 Outputs contain one row per bond, calibration method and coverage level. The standard and Mondrian ESS fields report sample counts. The weighted method reports the effective count after reweighting, flags ESS below 20 or estimated ratios above 10, and keeps the original weights. An unbounded interval has infinite spread endpoints, clean-price lower limit equal to negative accrued interest, and infinite upper price. CSV writes infinities as `-inf` or `inf`, while JSON uses `null`. Inspect `uninformative_interval`, `insufficient_overlap` and `reliability_status`. The weight can be missing when no target reference was fitted.
 
-Finite spread intervals can still exceed the representable price range. The status `price_overflow` marks saturated prices or widths. The status `price_resolution_limited` marks a collapsed price range or a finite spread endpoint that rounds to the clean-price floor. These statuses are distinct from a conformal interval with infinite spread endpoints.
+| `reliability_status` | Meaning |
+|---|---|
+| `ok` | The applicable checks did not flag the result. Standard and Mondrian do not run the weighted overlap screen. |
+| `low_overlap` | The weighted ESS or estimated density ratio triggered its screening threshold. |
+| `unbounded` | The conformal spread interval has an infinite endpoint. |
+| `unbounded_low_overlap` | The spread interval is unbounded and the weighted overlap screen flagged it. |
+| `no_target_reference` | Weighted calibration lacked an unlabeled target reference and returned an unbounded interval. |
+| `price_overflow` | A finite spread interval produced a price endpoint or width outside the numeric range. |
+| `price_resolution_limited` | A finite spread interval collapsed in price space or an endpoint rounded to the clean-price floor. |
+
+ESS measures weight concentration. An overlap screen with no flags provides no evidence that conditional outcomes are stable. Estimated density ratios give approximate calibration, and hidden selection or regime changes can cause undercoverage. These are prediction intervals for future bond outcomes rather than confidence intervals for the estimated mean. The `point_outside_interval` flag leaves the calibrated endpoints in place.
 
 ## Statistical calibration
 
-QuantCal trains one boosting point model and two quantile regressors per requested level. Fixed preprocessing fits on labeled training rows. It resolves crossing with the pointwise minimum and maximum. Scores are `max(q_low − y, y − q_high, 0)`. Flooring at zero gives conservative expansions and avoids empty intervals. Calibration uses the displayed decimal coverage level and exact comparisons against the finite sample ranks or supplied weight masses.
+QuantCal fits Ridge and boosting point models and two quantile regressors per requested level. Fixed preprocessing fits on labeled training rows. It resolves crossing with the pointwise minimum and maximum. Scores are `max(q_low − y, y − q_high, 0)`. Flooring at zero gives conservative expansions and avoids empty intervals. Calibration uses the displayed decimal coverage level and exact comparisons against the finite sample ranks or supplied weight masses.
 
 The benchmark uses fixed model settings with early stopping disabled. For future model selection, `split_issuers(..., benchmark=True, validation=True)` reserves validation issuers from the original training allocation and returns train, validation, calibration and final test partitions. Choose model settings using training and validation only, before opening calibration or final test outcomes.
 
